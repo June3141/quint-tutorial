@@ -95,6 +95,8 @@ module inventory {
 module inventoryTest {
     import inventory.*
 
+    def statusOf(id: int): Status = reservations.get(id).status
+
     def shipped: int = reservations.keys()
         .filter(id => reservations.get(id).status == Confirmed)
         .fold(
@@ -132,5 +134,122 @@ module inventoryTest {
         doReserve,
         doConfirm,
         doCancel
+    }
+
+    run confirmReducesStockTest = {
+        nondet n = 1.to(10).oneOf()
+        nondet m = 1.to(n).oneOf()
+
+        init
+            .then(restock(n))
+            .then(reserve(m))
+            .expect(
+                stock == n
+                and available == n - m
+                and nextId == 1
+            )
+            .then(confirm(0))
+            .expect(
+                stock == n - m
+                and available == n - m
+                and nextId == 1
+                and statusOf(0) == Confirmed
+            )
+    }
+
+    run cancelRestoresAvailableTest = {
+        nondet n = 1.to(10).oneOf()
+        nondet m = 1.to(n).oneOf()
+
+        init
+            .then(restock(n))
+            .then(reserve(m))
+            .expect(
+                stock == n
+                and available == n - m
+                and nextId == 1
+            )
+            .then(cancel(0))
+            .expect(
+                stock == n
+                and available == n
+                and nextId == 1
+                and statusOf(0) == Cancelled
+            )
+    }
+
+    run reserveOverAvailableIsRejectedTest = {
+        nondet n = 1.to(10).oneOf()
+        nondet m = (n + 1).to(n + 5).oneOf()
+
+        init
+            .then(restock(n))
+            .then(reserve(m))
+            .expect(
+                stock == n
+                and available == n
+                and nextId == 0
+                and reservations.keys().size() == 0
+            )
+    }
+
+    run confirmedCannotChangeTest = {
+        nondet n = 1.to(10).oneOf()
+        nondet m = 1.to(n).oneOf()
+
+        init
+            .then(restock(n))
+            .then(reserve(m))
+            .then(confirm(0))
+            .expect(
+                stock == n - m
+                and available == n - m
+                and nextId == 1
+                and statusOf(0) == Confirmed
+            )
+            .then(cancel(0))
+            .expect(
+                stock == n - m
+                and available == n - m
+                and nextId == 1
+                and statusOf(0) == Confirmed
+            )
+            .then(confirm(0))
+            .expect(
+                stock == n - m
+                and available == n - m
+                and nextId == 1
+                and statusOf(0) == Confirmed
+            )
+    }
+
+    run cancelledCannotChangeTest = {
+        nondet n = 1.to(10).oneOf()
+        nondet m = 1.to(n).oneOf()
+
+        init
+            .then(restock(n))
+            .then(reserve(m))
+            .then(cancel(0))
+            .expect(
+                stock == n
+                and available == n
+                and nextId == 1
+                and statusOf(0) == Cancelled
+            )
+            .then(confirm(0))
+            .expect(
+                stock == n
+                and available == n
+                and nextId == 1
+                and statusOf(0) == Cancelled
+            )
+            .then(cancel(0))
+            .expect(
+                stock == n
+                and available == n
+                and nextId == 1
+                and statusOf(0) == Cancelled
+            )
     }
 }
