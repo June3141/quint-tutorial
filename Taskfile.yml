@@ -1,0 +1,29 @@
+version: '3'
+
+vars:
+  SPEC: spec/inventory.qnt
+  # invariant・探索用の step・テストは検査用モジュールにあるので、本体ではなくこちらを指定する
+  MAIN: inventoryTest
+
+tasks:
+  quint:
+    desc: Quint spec を型チェック・テスト・ランダム探索で一括検査する
+    cmds:
+      - task: quint:typecheck
+      - task: quint:test
+      - task: quint:run
+
+  quint:typecheck:
+    desc: Quint spec を型チェックする
+    cmds:
+      - quint typecheck {{.SPEC}}
+
+  quint:test:
+    desc: 名前が Test で終わる run を実行する
+    cmds:
+      - quint test {{.SPEC}} --main={{.MAIN}}
+
+  quint:run:
+    desc: ランダムな操作列で invariant が破れないか探索する
+    cmds:
+      - quint run {{.SPEC}} --main={{.MAIN}} --invariant=invariants
