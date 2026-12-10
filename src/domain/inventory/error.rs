@@ -1,0 +1,15 @@
+use super::reservation::Status;
+
+use thiserror::Error;
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum InventoryError {
+    #[error("insufficient available stock: requested {requested}, available {available}")]
+    AvailableShortage { requested: u64, available: u64 },
+    #[error("quantity must be greater than 0")]
+    InvalidQuantity,
+    #[error("reservation {id} not found")]
+    NotFound { id: u64 },
+    #[error("reservation {id} is not reserved (current status: {status:?})")]
+    NotReserved { id: u64, status: Status },
+}

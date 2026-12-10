@@ -27,3 +27,21 @@ tasks:
     desc: ランダムな操作列で invariant が破れないか探索する
     cmds:
       - quint run {{.SPEC}} --main={{.MAIN}} --invariant=invariants
+
+  fmt:
+    desc: Rust のコードを整形する
+    cmds:
+      - cargo fmt
+
+  test:
+    desc: Rust のテストを実行する (MBT は quint コマンドが必要)
+    cmds:
+      - cargo test
+
+  ci:
+    desc: 整形チェック・lint・Quint の検査・Rust のテストをまとめて実行する
+    cmds:
+      - cargo fmt --check
+      - cargo clippy --all-targets -- -D warnings
+      - task: quint
+      - task: test

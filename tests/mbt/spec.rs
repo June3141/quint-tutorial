@@ -1,0 +1,25 @@
+use std::collections::BTreeMap;
+
+use serde::Deserialize;
+
+#[derive(Deserialize, Debug, PartialEq, Eq)]
+#[serde(tag = "tag")]
+pub enum Status {
+    Cancelled,
+    Confirmed,
+    Reserved,
+}
+
+#[derive(Deserialize, Debug, PartialEq, Eq)]
+pub struct Reservation {
+    pub quantity: u64,
+    pub status: Status,
+}
+
+#[derive(Deserialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Inventory {
+    pub stock: u64,
+    pub reservations: BTreeMap<u64, Reservation>,
+    pub next_id: u64,
+}
