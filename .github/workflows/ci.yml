@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    env:
+      # quint の版を変えたら、quint の dist/src/rust/binaryManager.js の
+      # QUINT_EVALUATOR_VERSION に合わせて下の評価器の版とハッシュも更新する。
+      # ハッシュの再計算:
+      #   curl -sLo /tmp/e.tar.gz <EVALUATOR_URL> && shasum -a 256 /tmp/e.tar.gz
+      QUINT_VERSION: 0.35.0
+      QUINT_EVALUATOR_VERSION: v0.8.0
+      QUINT_EVALUATOR_SHA256: 774020b648a887f511d040fd564a8223c62a996b80f8dc50ea24d8630235be51
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Install Quint
+        run: npm install -g "@informalsystems/quint@${QUINT_VERSION}"
+
+      # quint は初回実行時に評価器を検証なしで取得するので、先に置いておく
+      - name: Install Quint evaluator
+        run: |
+          set -euo pipefail
+          url="https://github.com/quint-co/quint/releases/download/evaluator/${QUINT_EVALUATOR_VERSION}/quint_evaluator-x86_64-unknown-linux-gnu.tar.gz"
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          curl -sSLo "$tmp/evaluator.tar.gz" "$url"
+          echo "${QUINT_EVALUATOR_SHA256}  $tmp/evaluator.tar.gz" | sha256sum -c -
+          dir="$HOME/.quint/rust-evaluator-${QUINT_EVALUATOR_VERSION}"
+          mkdir -p "$dir"
+          tar -xzf "$tmp/evaluator.tar.gz" -C "$dir"
+
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
+        with:
+          version: 3.55.0
+          checksum: 82ed42072d958476ee5da1619366bcc6bff06cc567eb1403e83be3b03a21dd03
+
+      - run: task ci
