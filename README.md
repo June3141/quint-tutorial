@@ -11,22 +11,27 @@
 | `spec/inventory.qnt` | 仕様、不変条件、ストーリーごとのテスト |
 | `src/domain/` | 在庫取り置きのドメインロジック |
 | `src/http.rs` | axum による HTTP API |
+| `src/db.rs` | PostgreSQL への読み書き |
+| `migrations/` | DB のテーブル定義 |
 | `tests/mbt/` | 仕様から生成した操作列で実装を検査する MBT |
 | `tests/api/` | HTTP 越しの API テスト |
 
 ## 必要なもの
 
-- Rust (stable)
+- Rust。版は `rust-toolchain.toml` で固定していて、`rustup toolchain install` で入る
 - [Quint](https://quint.sh/docs/getting-started) 0.35
 - [Task](https://taskfile.dev/)
+- Docker (Compose v2)。API サーバーと API テストが PostgreSQL を使う
 
 ## 使い方
 
 ```bash
+cp .env.sample .env  # DB の接続情報を設定。POSTGRES_PASSWORD は必須
+task db:up    # PostgreSQL を起動
 task ci       # 整形チェック・lint・Quint の検査・Rust のテストをまとめて実行
 task quint    # Quint の仕様だけを検査
 task test     # Rust のテストを実行 (MBT は内部で quint を呼ぶ)
-cargo run     # localhost:3000 で API サーバーを起動
+cargo run     # localhost:3000 で API サーバーを起動 (.env は読まないので DATABASE_URL を export しておく)
 ```
 
 ## ライセンス

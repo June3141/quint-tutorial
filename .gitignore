@@ -72,3 +72,6 @@ tags
 
 # Apalache (quint verify) output
 _apalache-out/
+
+# 接続情報などローカルの設定。.env.sample をコピーして使う
+.env

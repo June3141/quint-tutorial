@@ -5,8 +5,8 @@ module inventory {
         status: Status
     }
 
-    // Rust 実装は在庫を u64 で持つ。値を変えると MBT で境界の挙動を比べられなくなる
-    pure val MAX_STOCK = 2^64 - 1
+    // Rust 実装は在庫を PostgreSQL の BIGINT (i64) に保存できる範囲に制限する。値を変えると MBT で境界の挙動を比べられなくなる
+    pure val MAX_STOCK = 2^63 - 1
 
     var stock: int
     var reservations: int -> Reservation

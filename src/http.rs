@@ -1,5 +1,3 @@
-use std::sync::{Arc, Mutex};
-
 use axum::{
     Json, Router,
     extract::{
@@ -12,14 +10,16 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use sqlx::PgPool;
 
-use crate::domain::inventory::{Inventory, InventoryError, Status};
+use crate::db;
+use crate::domain::inventory::{InventoryError, Status};
 
 async fn health() -> &'static str {
     "ok"
 }
 
-pub fn router() -> Router {
+pub fn router(pool: PgPool) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/inventory", get(get_inventory))
@@ -28,7 +28,7 @@ pub fn router() -> Router {
         .route("/reservations/{id}", get(get_reservation))
         .route("/reservations/{id}/confirm", post(confirm))
         .route("/reservations/{id}/cancel", post(cancel))
-        .with_state(SharedInventory::default())
+        .with_state(pool)
 }
 
 impl IntoResponse for InventoryError {
@@ -48,6 +48,40 @@ impl IntoResponse for InventoryError {
             })),
         )
             .into_response()
+    }
+}
+
+enum ApiError {
+    Inventory(InventoryError),
+    Database(sqlx::Error),
+}
+
+impl From<InventoryError> for ApiError {
+    fn from(error: InventoryError) -> Self {
+        Self::Inventory(error)
+    }
+}
+
+impl From<sqlx::Error> for ApiError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Database(error)
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        match self {
+            Self::Inventory(error) => error.into_response(),
+            // 接続先や SQL が漏れないよう、詳細はログにだけ出す
+            Self::Database(error) => {
+                tracing::error!(%error, "database error");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "error": "internal server error" })),
+                )
+                    .into_response()
+            }
+        }
     }
 }
 
@@ -89,21 +123,20 @@ impl IntoResponse for RejectionBody {
     }
 }
 
-type SharedInventory = Arc<Mutex<Inventory>>;
-
 #[derive(Serialize)]
 struct InventoryResponse {
     stock: u64,
     available: u64,
 }
 
-async fn get_inventory(State(inventory): State<SharedInventory>) -> Json<InventoryResponse> {
-    let inventory = inventory.lock().unwrap();
+async fn get_inventory(State(pool): State<PgPool>) -> Result<Json<InventoryResponse>, ApiError> {
+    let mut tx = pool.begin().await?;
+    let inventory = db::load(&mut tx).await?;
 
-    Json(InventoryResponse {
+    Ok(Json(InventoryResponse {
         stock: inventory.stock(),
         available: inventory.available(),
-    })
+    }))
 }
 
 #[derive(Deserialize)]
@@ -112,12 +145,16 @@ struct RestockRequest {
 }
 
 async fn restock(
-    State(inventory): State<SharedInventory>,
+    State(pool): State<PgPool>,
     JsonBody(request): JsonBody<RestockRequest>,
-) -> Result<StatusCode, InventoryError> {
-    let mut inventory = inventory.lock().unwrap();
+) -> Result<StatusCode, ApiError> {
+    let mut tx = pool.begin().await?;
+    let mut inventory = db::load(&mut tx).await?;
 
     inventory.restock(request.quantity)?;
+
+    db::save_stock(&mut tx, &inventory).await?;
+    tx.commit().await?;
 
     Ok(StatusCode::NO_CONTENT)
 }
@@ -133,12 +170,17 @@ struct ReserveResponse {
 }
 
 async fn reserve(
-    State(inventory): State<SharedInventory>,
+    State(pool): State<PgPool>,
     JsonBody(request): JsonBody<ReserveRequest>,
-) -> Result<(StatusCode, Json<ReserveResponse>), InventoryError> {
-    let mut inventory = inventory.lock().unwrap();
+) -> Result<(StatusCode, Json<ReserveResponse>), ApiError> {
+    let mut tx = pool.begin().await?;
+    let mut inventory = db::load(&mut tx).await?;
 
     let id = inventory.reserve(request.quantity)?;
+
+    db::save_stock(&mut tx, &inventory).await?;
+    db::save_reservation(&mut tx, &inventory, id).await?;
+    tx.commit().await?;
 
     Ok((StatusCode::CREATED, Json(ReserveResponse { id })))
 }
@@ -169,10 +211,11 @@ impl From<Status> for ReservationStatus {
 }
 
 async fn get_reservation(
-    State(inventory): State<SharedInventory>,
+    State(pool): State<PgPool>,
     PathParam(id): PathParam<u64>,
-) -> Result<Json<ReservationResponse>, InventoryError> {
-    let inventory = inventory.lock().unwrap();
+) -> Result<Json<ReservationResponse>, ApiError> {
+    let mut tx = pool.begin().await?;
+    let inventory = db::load(&mut tx).await?;
 
     let reservation = inventory
         .reservations()
@@ -187,23 +230,33 @@ async fn get_reservation(
 }
 
 async fn confirm(
-    State(inventory): State<SharedInventory>,
+    State(pool): State<PgPool>,
     PathParam(id): PathParam<u64>,
-) -> Result<StatusCode, InventoryError> {
-    let mut inventory = inventory.lock().unwrap();
+) -> Result<StatusCode, ApiError> {
+    let mut tx = pool.begin().await?;
+    let mut inventory = db::load(&mut tx).await?;
 
     inventory.confirm(id)?;
+
+    db::save_stock(&mut tx, &inventory).await?;
+    db::save_reservation(&mut tx, &inventory, id).await?;
+    tx.commit().await?;
 
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn cancel(
-    State(inventory): State<SharedInventory>,
+    State(pool): State<PgPool>,
     PathParam(id): PathParam<u64>,
-) -> Result<StatusCode, InventoryError> {
-    let mut inventory = inventory.lock().unwrap();
+) -> Result<StatusCode, ApiError> {
+    let mut tx = pool.begin().await?;
+    let mut inventory = db::load(&mut tx).await?;
 
     inventory.cancel(id)?;
+
+    db::save_stock(&mut tx, &inventory).await?;
+    db::save_reservation(&mut tx, &inventory, id).await?;
+    tx.commit().await?;
 
     Ok(StatusCode::NO_CONTENT)
 }
