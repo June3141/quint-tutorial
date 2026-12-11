@@ -4,8 +4,13 @@ module concurrency {
         | Read(int)
         | Done(bool)
 
+    type Lock =
+        | Free
+        | HeldBy(str)
+
     var stock: int
     var reserved: int
+    var lock: Lock
     var clients: str -> ClientState
 
     def available: int = stock - reserved
@@ -25,6 +30,7 @@ module concurrency {
     action init = all {
         stock' = 1,
         reserved' = 0,
+        lock' = Free,
         clients' = CLIENTS.mapBy(c => Idle),
     }
 
@@ -33,11 +39,14 @@ module concurrency {
         reserved' = reserved,
 
         clients.get(c) == Idle,
+        lock == Free,
+        lock' = HeldBy(c),
         clients' = clients.set(c, Read(available)),
     }
 
     action write(c: str): bool = all {
         isRead(clients.get(c)),
+        lock' = Free,
 
         stock' = stock,
 
