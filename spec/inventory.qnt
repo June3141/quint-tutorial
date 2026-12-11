@@ -5,6 +5,9 @@ module inventory {
         status: Status
     }
 
+    // Rust 実装は在庫を u64 で持つ。値を変えると MBT で境界の挙動を比べられなくなる
+    pure val MAX_STOCK = 2^64 - 1
+
     var stock: int
     var reservations: int -> Reservation
     var nextId: int
@@ -27,10 +30,16 @@ module inventory {
 
     action restock(quantity: int): bool = all {
         quantity > 0,
-        stock' = stock + quantity,
         reservations' = reservations,
         nextId' = nextId,
-        restocked' = restocked + quantity
+
+        if (stock + quantity <= MAX_STOCK) all {
+            stock' = stock + quantity,
+            restocked' = restocked + quantity,
+        } else all {
+            stock' = stock,
+            restocked' = restocked,
+        }
     }
 
     action reserve(quantity: int): bool = all {
@@ -106,11 +115,13 @@ module inventoryTest {
     val inv1 = stock >= 0
     val inv2 = available >= 0
     val inv3 = restocked == stock + shipped
+    val inv4 = stock <= MAX_STOCK
 
-    val invariants = inv1 and inv2 and inv3
+    val invariants = inv1 and inv2 and inv3 and inv4
 
     action doRestock = {
-        nondet quantity = 1.to(3).oneOf()
+        // MAX_STOCK を混ぜないと上限での拒否がランダム探索と MBT に現れない
+        nondet quantity = 1.to(3).union(Set(MAX_STOCK)).oneOf()
         restock(quantity)
     }
 
@@ -190,6 +201,19 @@ module inventoryTest {
                 and available == n
                 and nextId == 0
                 and reservations.keys().size() == 0
+            )
+    }
+
+    run restockOverLimitIsRejectedTest = {
+        nondet n = 1.to(10).oneOf()
+
+        init
+            .then(restock(MAX_STOCK))
+            .then(restock(n))
+            .expect(
+                stock == MAX_STOCK
+                and available == MAX_STOCK
+                and restocked == MAX_STOCK
             )
     }
 
