@@ -50,7 +50,13 @@ impl Inventory {
             return Err(InventoryError::InvalidQuantity);
         }
 
-        self.stock += quantity;
+        self.stock =
+            self.stock
+                .checked_add(quantity)
+                .ok_or(InventoryError::StockLimitExceeded {
+                    stock: self.stock,
+                    requested: quantity,
+                })?;
         Ok(())
     }
 

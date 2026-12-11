@@ -12,4 +12,6 @@ pub enum InventoryError {
     NotFound { id: u64 },
     #[error("reservation {id} is not reserved (current status: {status:?})")]
     NotReserved { id: u64, status: Status },
+    #[error("stock would exceed the limit: stock {stock}, requested {requested}")]
+    StockLimitExceeded { stock: u64, requested: u64 },
 }

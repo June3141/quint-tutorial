@@ -35,6 +35,7 @@ impl IntoResponse for InventoryError {
             InventoryError::InvalidQuantity => StatusCode::BAD_REQUEST,
             InventoryError::NotFound { .. } => StatusCode::NOT_FOUND,
             InventoryError::NotReserved { .. } => StatusCode::CONFLICT,
+            InventoryError::StockLimitExceeded { .. } => StatusCode::CONFLICT,
         };
 
         (

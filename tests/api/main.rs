@@ -271,3 +271,29 @@ async fn unknown_reservation_is_not_found() {
         assert_eq!(status, StatusCode::NOT_FOUND, "{method} {uri}");
     }
 }
+
+#[tokio::test]
+async fn restock_over_stock_limit_is_conflict() {
+    let app = http::router();
+    send(
+        &app,
+        "POST",
+        "/inventory/restock",
+        Some(json!({ "quantity": u64::MAX })),
+    )
+    .await;
+    let (_, before) = send(&app, "GET", "/inventory", None).await;
+
+    let (status, _) = send(
+        &app,
+        "POST",
+        "/inventory/restock",
+        Some(json!({ "quantity": 1 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    let (status, after) = send(&app, "GET", "/inventory", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(after, before);
+}
