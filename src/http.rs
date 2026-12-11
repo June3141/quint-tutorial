@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{FromRequest, Path, State, rejection::JsonRejection},
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -48,6 +48,31 @@ impl IntoResponse for InventoryError {
     }
 }
 
+/// `Json` と同じ抽出だが、拒否時の本文を `{"error": ...}` に揃える。
+#[derive(FromRequest)]
+#[from_request(via(Json), rejection(JsonBodyRejection))]
+struct JsonBody<T>(T);
+
+struct JsonBodyRejection(JsonRejection);
+
+impl From<JsonRejection> for JsonBodyRejection {
+    fn from(rejection: JsonRejection) -> Self {
+        Self(rejection)
+    }
+}
+
+impl IntoResponse for JsonBodyRejection {
+    fn into_response(self) -> Response {
+        (
+            self.0.status(),
+            Json(json!({
+                "error": self.0.body_text()
+            })),
+        )
+            .into_response()
+    }
+}
+
 type SharedInventory = Arc<Mutex<Inventory>>;
 
 #[derive(Serialize)]
@@ -72,7 +97,7 @@ struct RestockRequest {
 
 async fn restock(
     State(inventory): State<SharedInventory>,
-    Json(request): Json<RestockRequest>,
+    JsonBody(request): JsonBody<RestockRequest>,
 ) -> Result<StatusCode, InventoryError> {
     let mut inventory = inventory.lock().unwrap();
 
@@ -93,7 +118,7 @@ struct ReserveResponse {
 
 async fn reserve(
     State(inventory): State<SharedInventory>,
-    Json(request): Json<ReserveRequest>,
+    JsonBody(request): JsonBody<ReserveRequest>,
 ) -> Result<(StatusCode, Json<ReserveResponse>), InventoryError> {
     let mut inventory = inventory.lock().unwrap();
 
