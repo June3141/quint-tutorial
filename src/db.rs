@@ -5,12 +5,12 @@ use sqlx::PgConnection;
 use crate::domain::inventory::{Inventory, Reservation, Status};
 
 // u64 と BIGINT の変換は `as` で済ませる。ドメインが在庫を i64::MAX 以下に抑え、
-// 万一負に化けても CHECK 制約が書き込みを拒むので、壊れた値は保存されない。
+// 変換で負の値になっても CHECK 制約が書き込みを拒むので、壊れた値は保存されない。
 
-/// 在庫行を FOR UPDATE で押さえてから全体を読む。トランザクションの中で呼ぶこと。
+/// 在庫の行を FOR UPDATE でロックしてから全体を読む。トランザクションの中で呼ぶこと。
 /// 行ロックが書き込みどうしを直列化するので、読んで書き戻す間に他の更新が割り込まない。
-// shortcut: 予約を毎回すべて読むので予約数に比例して遅くなる。予約が数万件を超えたら、
-// 利用可能数を集計クエリで求め、対象の予約 1 行だけを読む形に変える
+// shortcut: 取り置きを毎回すべて読むので、件数に比例して遅くなる。取り置きが数万件を超えたら、
+// 販売可能数を集計クエリで求め、対象の取り置き 1 行だけを読む形に変える
 pub async fn load(conn: &mut PgConnection) -> Result<Inventory, sqlx::Error> {
     let (stock, next_id): (i64, i64) =
         sqlx::query_as("SELECT stock, next_id FROM inventory FOR UPDATE")

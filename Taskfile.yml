@@ -1,6 +1,6 @@
 version: '3'
 
-# DATABASE_URL を読む。無くても動くので、CI のように環境変数で渡してもよい
+# .env から DATABASE_URL などを読む。.env がなくても動くので、CI のように環境変数で渡してもよい
 dotenv: ['.env']
 
 vars:

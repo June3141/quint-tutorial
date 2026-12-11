@@ -15,7 +15,7 @@ concurrency:
 jobs:
   ci:
     runs-on: ubuntu-latest
-    # API テストは #[sqlx::test] で DATABASE_URL の DB にテストごとの DB を作る
+    # API テストは #[sqlx::test] で、DATABASE_URL のサーバー上にテストごとの DB を作る
     services:
       postgres:
         # compose.yaml と同じ image にそろえる
