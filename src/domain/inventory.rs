@@ -25,6 +25,15 @@ impl Inventory {
         }
     }
 
+    /// 保存済みの状態から組み立てる。不変条件は保存時にドメインを通った値であることに頼る
+    pub fn restore(stock: u64, reservations: BTreeMap<u64, Reservation>, next_id: u64) -> Self {
+        Self {
+            stock,
+            reservations,
+            next_id,
+        }
+    }
+
     pub fn stock(&self) -> u64 {
         self.stock
     }

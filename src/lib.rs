@@ -1,2 +1,3 @@
+mod db;
 pub mod domain;
 pub mod http;
