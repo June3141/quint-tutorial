@@ -273,6 +273,27 @@ async fn unknown_reservation_is_not_found() {
 }
 
 #[tokio::test]
+async fn rejected_body_returns_json_error() {
+    let app = http::router();
+
+    // `send` は妥当な JSON しか送れないため、空 body を壊れた JSON の代わりにする
+    for (body, expected) in [
+        (Some(json!({})), StatusCode::UNPROCESSABLE_ENTITY),
+        (
+            Some(json!({ "quantity": -1 })),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (None, StatusCode::BAD_REQUEST),
+    ] {
+        for uri in ["/inventory/restock", "/reservations"] {
+            let (status, response) = send(&app, "POST", uri, body.clone()).await;
+            assert_eq!(status, expected, "{uri} {body:?}");
+            assert!(response["error"].is_string(), "{uri} {body:?}: {response}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn restock_over_stock_limit_is_conflict() {
     let app = http::router();
     send(
@@ -296,4 +317,19 @@ async fn restock_over_stock_limit_is_conflict() {
     let (status, after) = send(&app, "GET", "/inventory", None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(after, before);
+}
+
+#[tokio::test]
+async fn rejected_path_returns_json_error() {
+    let app = http::router();
+
+    for (method, uri) in [
+        ("GET", "/reservations/abc"),
+        ("POST", "/reservations/abc/confirm"),
+        ("POST", "/reservations/abc/cancel"),
+    ] {
+        let (status, response) = send(&app, method, uri, None).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{method} {uri}");
+        assert!(response["error"].is_string(), "{method} {uri}: {response}");
+    }
 }
