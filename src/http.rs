@@ -2,7 +2,10 @@ use std::sync::{Arc, Mutex};
 
 use axum::{
     Json, Router,
-    extract::{FromRequest, Path, State, rejection::JsonRejection},
+    extract::{
+        FromRequest, FromRequestParts, Path, State,
+        rejection::{JsonRejection, PathRejection},
+    },
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -48,28 +51,41 @@ impl IntoResponse for InventoryError {
     }
 }
 
-/// `Json` と同じ抽出だが、拒否時の本文を `{"error": ...}` に揃える。
+// axum の既定の拒否は plain text なので、ドメインエラーと同じ {"error": ...} にそろえる
 #[derive(FromRequest)]
-#[from_request(via(Json), rejection(JsonBodyRejection))]
+#[from_request(via(Json), rejection(RejectionBody))]
 struct JsonBody<T>(T);
 
-struct JsonBodyRejection(JsonRejection);
+#[derive(FromRequestParts)]
+#[from_request(via(Path), rejection(RejectionBody))]
+struct PathParam<T>(T);
 
-impl From<JsonRejection> for JsonBodyRejection {
+struct RejectionBody {
+    status: StatusCode,
+    message: String,
+}
+
+impl From<JsonRejection> for RejectionBody {
     fn from(rejection: JsonRejection) -> Self {
-        Self(rejection)
+        Self {
+            status: rejection.status(),
+            message: rejection.body_text(),
+        }
     }
 }
 
-impl IntoResponse for JsonBodyRejection {
+impl From<PathRejection> for RejectionBody {
+    fn from(rejection: PathRejection) -> Self {
+        Self {
+            status: rejection.status(),
+            message: rejection.body_text(),
+        }
+    }
+}
+
+impl IntoResponse for RejectionBody {
     fn into_response(self) -> Response {
-        (
-            self.0.status(),
-            Json(json!({
-                "error": self.0.body_text()
-            })),
-        )
-            .into_response()
+        (self.status, Json(json!({ "error": self.message }))).into_response()
     }
 }
 
@@ -154,7 +170,7 @@ impl From<Status> for ReservationStatus {
 
 async fn get_reservation(
     State(inventory): State<SharedInventory>,
-    Path(id): Path<u64>,
+    PathParam(id): PathParam<u64>,
 ) -> Result<Json<ReservationResponse>, InventoryError> {
     let inventory = inventory.lock().unwrap();
 
@@ -172,7 +188,7 @@ async fn get_reservation(
 
 async fn confirm(
     State(inventory): State<SharedInventory>,
-    Path(id): Path<u64>,
+    PathParam(id): PathParam<u64>,
 ) -> Result<StatusCode, InventoryError> {
     let mut inventory = inventory.lock().unwrap();
 
@@ -183,7 +199,7 @@ async fn confirm(
 
 async fn cancel(
     State(inventory): State<SharedInventory>,
-    Path(id): Path<u64>,
+    PathParam(id): PathParam<u64>,
 ) -> Result<StatusCode, InventoryError> {
     let mut inventory = inventory.lock().unwrap();
 
