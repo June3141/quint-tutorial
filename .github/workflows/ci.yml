@@ -15,7 +15,24 @@ concurrency:
 jobs:
   ci:
     runs-on: ubuntu-latest
+    # API テストは #[sqlx::test] で DATABASE_URL の DB にテストごとの DB を作る
+    services:
+      postgres:
+        # compose.yaml と同じ image にそろえる
+        image: postgres:16.16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: stock_reservation
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d stock_reservation"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
     env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/stock_reservation
       # quint の版を変えたら、quint の dist/src/rust/binaryManager.js の
       # QUINT_EVALUATOR_VERSION に合わせて下の評価器の版とハッシュも更新する。
       # ハッシュの再計算:
