@@ -6,6 +6,9 @@ use std::collections::BTreeMap;
 pub use error::InventoryError;
 pub use reservation::{Reservation, Status};
 
+// 在庫は PostgreSQL の BIGINT (i64) に保存するので、u64 の全域は使えない
+pub const MAX_STOCK: u64 = i64::MAX as u64;
+
 #[derive(Debug)]
 pub struct Inventory {
     stock: u64,
@@ -50,13 +53,14 @@ impl Inventory {
             return Err(InventoryError::InvalidQuantity);
         }
 
-        self.stock =
-            self.stock
-                .checked_add(quantity)
-                .ok_or(InventoryError::StockLimitExceeded {
-                    stock: self.stock,
-                    requested: quantity,
-                })?;
+        self.stock = self
+            .stock
+            .checked_add(quantity)
+            .filter(|&stock| stock <= MAX_STOCK)
+            .ok_or(InventoryError::StockLimitExceeded {
+                stock: self.stock,
+                requested: quantity,
+            })?;
         Ok(())
     }
 
