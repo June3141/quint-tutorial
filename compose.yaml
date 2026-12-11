@@ -1,0 +1,16 @@
+services:
+  postgres:
+    # CI の services と同じ image にそろえる
+    image: postgres:16.16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: stock_reservation
+    # 0.0.0.0 に公開すると同じ LAN から既知のパスワードで入れてしまう
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "stock_reservation"]
+      interval: 2s
+      timeout: 5s
+      retries: 15

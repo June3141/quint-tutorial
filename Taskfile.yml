@@ -1,5 +1,8 @@
 version: '3'
 
+# DATABASE_URL を読む。無くても動くので、CI のように環境変数で渡してもよい
+dotenv: ['.env']
+
 vars:
   SPEC: spec/inventory.qnt
   # invariant・探索用の step・テストは検査用モジュールにあるので、本体ではなくこちらを指定する
@@ -28,13 +31,18 @@ tasks:
     cmds:
       - quint run {{.SPEC}} --main={{.MAIN}} --invariant=invariants
 
+  db:up:
+    desc: PostgreSQL を起動し、接続を受け付けるまで待つ
+    cmds:
+      - docker compose up -d --wait
+
   fmt:
     desc: Rust のコードを整形する
     cmds:
       - cargo fmt
 
   test:
-    desc: Rust のテストを実行する (MBT は quint コマンドが必要)
+    desc: Rust のテストを実行する (MBT は quint コマンド、API テストは DATABASE_URL の PostgreSQL が必要)
     cmds:
       - cargo test
 

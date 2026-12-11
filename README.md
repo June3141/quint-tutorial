@@ -19,14 +19,17 @@
 - Rust (stable)
 - [Quint](https://quint.sh/docs/getting-started) 0.35
 - [Task](https://taskfile.dev/)
+- Docker (Compose v2)。API サーバーと API テストが PostgreSQL を使う
 
 ## 使い方
 
 ```bash
+cp .env.sample .env  # DATABASE_URL を設定
+task db:up    # PostgreSQL を起動
 task ci       # 整形チェック・lint・Quint の検査・Rust のテストをまとめて実行
 task quint    # Quint の仕様だけを検査
 task test     # Rust のテストを実行 (MBT は内部で quint を呼ぶ)
-cargo run     # localhost:3000 で API サーバーを起動
+cargo run     # localhost:3000 で API サーバーを起動 (.env は読まないので DATABASE_URL を export しておく)
 ```
 
 ## ライセンス
