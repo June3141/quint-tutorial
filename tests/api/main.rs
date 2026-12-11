@@ -318,3 +318,18 @@ async fn restock_over_stock_limit_is_conflict() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(after, before);
 }
+
+#[tokio::test]
+async fn rejected_path_returns_json_error() {
+    let app = http::router();
+
+    for (method, uri) in [
+        ("GET", "/reservations/abc"),
+        ("POST", "/reservations/abc/confirm"),
+        ("POST", "/reservations/abc/cancel"),
+    ] {
+        let (status, response) = send(&app, method, uri, None).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{method} {uri}");
+        assert!(response["error"].is_string(), "{method} {uri}: {response}");
+    }
+}
