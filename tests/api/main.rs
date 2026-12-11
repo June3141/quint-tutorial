@@ -1,14 +1,15 @@
 use axum::http::StatusCode;
 use serde_json::json;
+use sqlx::PgPool;
 use stock_reservation_api::http;
 
 use client::send;
 
 mod client;
 
-#[tokio::test]
-async fn restock_increases_stock_and_available() {
-    let app = http::router();
+#[sqlx::test]
+async fn restock_increases_stock_and_available(pool: PgPool) {
+    let app = http::router(pool);
 
     let (status, body) = send(&app, "GET", "/inventory", None).await;
     assert_eq!(status, StatusCode::OK);
@@ -29,9 +30,9 @@ async fn restock_increases_stock_and_available() {
     assert_eq!(body, json!({"stock": quantity, "available": quantity}));
 }
 
-#[tokio::test]
-async fn reserve_returns_id_and_decreases_available() {
-    let app = http::router();
+#[sqlx::test]
+async fn reserve_returns_id_and_decreases_available(pool: PgPool) {
+    let app = http::router(pool);
     let stock = 5;
     send(
         &app,
@@ -57,9 +58,9 @@ async fn reserve_returns_id_and_decreases_available() {
     assert_eq!(body, json!({"stock": stock, "available": stock - reserved}));
 }
 
-#[tokio::test]
-async fn get_reservation_returns_quantity_and_status() {
-    let app = http::router();
+#[sqlx::test]
+async fn get_reservation_returns_quantity_and_status(pool: PgPool) {
+    let app = http::router(pool);
     send(
         &app,
         "POST",
@@ -80,9 +81,9 @@ async fn get_reservation_returns_quantity_and_status() {
     assert_eq!(body, json!({"id": 0, "quantity": 2, "status": "reserved"}));
 }
 
-#[tokio::test]
-async fn confirm_reduces_stock() {
-    let app = http::router();
+#[sqlx::test]
+async fn confirm_reduces_stock(pool: PgPool) {
+    let app = http::router(pool);
     let stock = 5;
     send(
         &app,
@@ -118,9 +119,9 @@ async fn confirm_reduces_stock() {
     );
 }
 
-#[tokio::test]
-async fn cancel_restores_available() {
-    let app = http::router();
+#[sqlx::test]
+async fn cancel_restores_available(pool: PgPool) {
+    let app = http::router(pool);
     let stock = 5;
     send(
         &app,
@@ -153,9 +154,9 @@ async fn cancel_restores_available() {
     );
 }
 
-#[tokio::test]
-async fn reserve_over_available_is_conflict() {
-    let app = http::router();
+#[sqlx::test]
+async fn reserve_over_available_is_conflict(pool: PgPool) {
+    let app = http::router(pool);
     let stock = 5;
     send(
         &app,
@@ -179,9 +180,9 @@ async fn reserve_over_available_is_conflict() {
     assert_eq!(after, before);
 }
 
-#[tokio::test]
-async fn confirmed_reservation_cannot_change() {
-    let app = http::router();
+#[sqlx::test]
+async fn confirmed_reservation_cannot_change(pool: PgPool) {
+    let app = http::router(pool);
     send(
         &app,
         "POST",
@@ -212,9 +213,9 @@ async fn confirmed_reservation_cannot_change() {
     assert_eq!(reservation_after, reservation_before);
 }
 
-#[tokio::test]
-async fn cancelled_reservation_cannot_change() {
-    let app = http::router();
+#[sqlx::test]
+async fn cancelled_reservation_cannot_change(pool: PgPool) {
+    let app = http::router(pool);
     send(
         &app,
         "POST",
@@ -245,9 +246,9 @@ async fn cancelled_reservation_cannot_change() {
     assert_eq!(reservation_after, reservation_before);
 }
 
-#[tokio::test]
-async fn zero_quantity_is_bad_request() {
-    let app = http::router();
+#[sqlx::test]
+async fn zero_quantity_is_bad_request(pool: PgPool) {
+    let app = http::router(pool);
 
     for uri in ["/inventory/restock", "/reservations"] {
         let (status, _) = send(&app, "POST", uri, Some(json!({ "quantity": 0 }))).await;
@@ -258,9 +259,9 @@ async fn zero_quantity_is_bad_request() {
     assert_eq!(body, json!({"stock": 0, "available": 0}));
 }
 
-#[tokio::test]
-async fn unknown_reservation_is_not_found() {
-    let app = http::router();
+#[sqlx::test]
+async fn unknown_reservation_is_not_found(pool: PgPool) {
+    let app = http::router(pool);
 
     for (method, uri) in [
         ("GET", "/reservations/0"),
@@ -272,9 +273,9 @@ async fn unknown_reservation_is_not_found() {
     }
 }
 
-#[tokio::test]
-async fn rejected_body_returns_json_error() {
-    let app = http::router();
+#[sqlx::test]
+async fn rejected_body_returns_json_error(pool: PgPool) {
+    let app = http::router(pool);
 
     // `send` は妥当な JSON しか送れないため、空 body を壊れた JSON の代わりにする
     for (body, expected) in [
@@ -293,14 +294,14 @@ async fn rejected_body_returns_json_error() {
     }
 }
 
-#[tokio::test]
-async fn restock_over_stock_limit_is_conflict() {
-    let app = http::router();
+#[sqlx::test]
+async fn restock_over_stock_limit_is_conflict(pool: PgPool) {
+    let app = http::router(pool);
     send(
         &app,
         "POST",
         "/inventory/restock",
-        Some(json!({ "quantity": u64::MAX })),
+        Some(json!({ "quantity": i64::MAX })),
     )
     .await;
     let (_, before) = send(&app, "GET", "/inventory", None).await;
@@ -319,9 +320,9 @@ async fn restock_over_stock_limit_is_conflict() {
     assert_eq!(after, before);
 }
 
-#[tokio::test]
-async fn rejected_path_returns_json_error() {
-    let app = http::router();
+#[sqlx::test]
+async fn rejected_path_returns_json_error(pool: PgPool) {
+    let app = http::router(pool);
 
     for (method, uri) in [
         ("GET", "/reservations/abc"),
@@ -330,6 +331,25 @@ async fn rejected_path_returns_json_error() {
     ] {
         let (status, response) = send(&app, method, uri, None).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{method} {uri}");
+        assert!(response["error"].is_string(), "{method} {uri}: {response}");
+    }
+}
+
+#[sqlx::test]
+async fn database_failure_returns_json_error(pool: PgPool) {
+    let app = http::router(pool.clone());
+    pool.close().await;
+
+    for (method, uri, body) in [
+        ("GET", "/inventory", None),
+        ("POST", "/inventory/restock", Some(json!({ "quantity": 1 }))),
+        ("POST", "/reservations", Some(json!({ "quantity": 1 }))),
+        ("GET", "/reservations/0", None),
+        ("POST", "/reservations/0/confirm", None),
+        ("POST", "/reservations/0/cancel", None),
+    ] {
+        let (status, response) = send(&app, method, uri, body).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{method} {uri}");
         assert!(response["error"].is_string(), "{method} {uri}: {response}");
     }
 }
