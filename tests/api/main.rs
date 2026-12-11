@@ -273,6 +273,27 @@ async fn unknown_reservation_is_not_found() {
 }
 
 #[tokio::test]
+async fn rejected_body_returns_json_error() {
+    let app = http::router();
+
+    // `send` は妥当な JSON しか送れないため、空 body を壊れた JSON の代わりにする
+    for (body, expected) in [
+        (Some(json!({})), StatusCode::UNPROCESSABLE_ENTITY),
+        (
+            Some(json!({ "quantity": -1 })),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (None, StatusCode::BAD_REQUEST),
+    ] {
+        for uri in ["/inventory/restock", "/reservations"] {
+            let (status, response) = send(&app, "POST", uri, body.clone()).await;
+            assert_eq!(status, expected, "{uri} {body:?}");
+            assert!(response["error"].is_string(), "{uri} {body:?}: {response}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn restock_over_stock_limit_is_conflict() {
     let app = http::router();
     send(
