@@ -23,6 +23,10 @@ module inventoryTest {
     invariant inv2 = available >= 0
     invariant inv3 = restocked == stock + shipped
     invariant inv4 = stock <= MAX_STOCK
+    // 発行済みの ID はどれも nextId より小さい。崩れると、次の取り置きが既存の ID を受け取る
+    invariant inv5 = reservations.keys().forall(id => id < nextId)
+    invariant inv6 = reservations.keys().forall(id => USERS.contains(reservations.get(id).owner))
+    invariant inv7 = reservations.keys().forall(id => reservations.get(id).quantity > 0)
 
     // 探索と MBT が境界や終端状態に届いていることを確かめる。届かなければ、invariant はその状態を検査していない
     observation reachedStockLimit = stock == MAX_STOCK
