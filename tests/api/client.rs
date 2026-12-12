@@ -4,7 +4,7 @@ use axum::{
     http::{Request, StatusCode},
 };
 use http_body_util::BodyExt;
-use serde_json::Value;
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use stock_reservation_api::http;
 use tower::ServiceExt;
@@ -79,4 +79,34 @@ pub async fn warm_up(pool: &PgPool) {
         connections.spawn(async move { pool.acquire().await.unwrap() });
     }
     drop(connections.join_all().await);
+}
+
+/// 準備のための入荷。管理者として送り、成功を前提にする。入荷そのものを確かめるテストでは使わない
+pub async fn restock(app: &Router, quantity: u64) {
+    let (status, body) = send(
+        app,
+        "POST",
+        "/inventory/restock",
+        Some(json!({ "quantity": quantity })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "restock {quantity}: {body}");
+}
+
+/// 準備のための取り置き。管理者として送り、作った取り置きの ID を返す
+pub async fn reserve(app: &Router, quantity: u64) -> u64 {
+    reserve_as(app, ADMIN, quantity).await
+}
+
+pub async fn reserve_as(app: &Router, token: &str, quantity: u64) -> u64 {
+    let (status, body) = send_as(
+        app,
+        Some(token),
+        "POST",
+        "/reservations",
+        Some(json!({ "quantity": quantity })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "reserve {quantity}: {body}");
+    body["id"].as_u64().unwrap()
 }
