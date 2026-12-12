@@ -577,3 +577,100 @@ async fn concurrent_confirms_and_restocks_keep_every_update(pool: PgPool) {
     let (_, body) = send(&app, "GET", "/inventory", None).await;
     assert_eq!(body, json!({"stock": PAIRS, "available": PAIRS}));
 }
+
+// 確定済み・取り消し済みでも、持ち主以外には 404 にする。409 を返すと状態を教えてしまう
+#[sqlx::test]
+async fn others_finished_reservation_is_not_found(pool: PgPool) {
+    let app = app(pool).await;
+    send(
+        &app,
+        "POST",
+        "/inventory/restock",
+        Some(json!({ "quantity": 5 })),
+    )
+    .await;
+
+    for action in ["confirm", "cancel"] {
+        let (_, body) = send_as(
+            &app,
+            Some(ALICE),
+            "POST",
+            "/reservations",
+            Some(json!({ "quantity": 1 })),
+        )
+        .await;
+        let id = body["id"].as_u64().unwrap();
+        let (status, _) = send_as(
+            &app,
+            Some(ALICE),
+            "POST",
+            &format!("/reservations/{id}/{action}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+
+        for (method, uri) in [
+            ("GET", format!("/reservations/{id}")),
+            ("POST", format!("/reservations/{id}/confirm")),
+            ("POST", format!("/reservations/{id}/cancel")),
+        ] {
+            let (status, _) = send_as(&app, Some(BOB), method, &uri, None).await;
+            assert_eq!(
+                status,
+                StatusCode::NOT_FOUND,
+                "after {action}: {method} {uri}"
+            );
+        }
+    }
+}
+
+// spec/concurrent_operations.qnt の二重出荷と同じく、同じ取り置きへの確定を同時に送る。
+// 読んでから書くまでに割り込まれると、どちらも取り置き中と見て、両方が在庫を減らす
+#[sqlx::test]
+async fn concurrent_confirms_of_same_reservation_ship_once(pool: PgPool) {
+    warm_up(&pool).await;
+    let app = app(pool).await;
+    send(
+        &app,
+        "POST",
+        "/inventory/restock",
+        Some(json!({ "quantity": 5 })),
+    )
+    .await;
+    let (_, body) = send(
+        &app,
+        "POST",
+        "/reservations",
+        Some(json!({ "quantity": 1 })),
+    )
+    .await;
+    let id = body["id"].as_u64().unwrap();
+
+    let mut requests = tokio::task::JoinSet::new();
+    for _ in 0..10 {
+        let app = app.clone();
+        requests.spawn(async move {
+            send(&app, "POST", &format!("/reservations/{id}/confirm"), None).await
+        });
+    }
+    let statuses: Vec<StatusCode> = requests
+        .join_all()
+        .await
+        .into_iter()
+        .map(|(status, _)| status)
+        .collect();
+
+    let confirmed = statuses
+        .iter()
+        .filter(|s| **s == StatusCode::NO_CONTENT)
+        .count();
+    let conflicts = statuses
+        .iter()
+        .filter(|s| **s == StatusCode::CONFLICT)
+        .count();
+    assert_eq!((confirmed, conflicts), (1, 9), "statuses: {statuses:?}");
+
+    let (_, body) = send(&app, "GET", "/inventory", None).await;
+    assert_eq!(body, json!({"stock": 4, "available": 4}));
+}
