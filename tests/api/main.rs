@@ -3,7 +3,7 @@ use serde_json::json;
 use sqlx::PgPool;
 use stock_reservation_api::domain::inventory::MAX_STOCK;
 
-use client::{ALICE, BOB, app, reserve, reserve_as, restock, send, send_as, warm_up};
+use client::{ALICE, BOB, PRODUCT, app, reserve, reserve_as, restock, send, send_as, warm_up};
 
 mod client;
 
@@ -11,7 +11,7 @@ mod client;
 async fn restock_increases_stock_and_available(pool: PgPool) {
     let app = app(pool).await;
 
-    let (status, body) = send(&app, "GET", "/inventory", None).await;
+    let (status, body) = send(&app, "GET", "/products/apple", None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, json!({"stock": 0, "available": 0}));
 
@@ -19,13 +19,13 @@ async fn restock_increases_stock_and_available(pool: PgPool) {
     let (status, _) = send(
         &app,
         "POST",
-        "/inventory/restock",
+        "/products/apple/restock",
         Some(json!({ "quantity": quantity })),
     )
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 
-    let (status, body) = send(&app, "GET", "/inventory", None).await;
+    let (status, body) = send(&app, "GET", "/products/apple", None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, json!({"stock": quantity, "available": quantity}));
 }
@@ -41,13 +41,13 @@ async fn reserve_returns_id_and_decreases_available(pool: PgPool) {
         &app,
         "POST",
         "/reservations",
-        Some(json!({ "quantity": reserved })),
+        Some(json!({ "product": PRODUCT, "quantity": reserved })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(body, json!({"id": 0}));
 
-    let (status, body) = send(&app, "GET", "/inventory", None).await;
+    let (status, body) = send(&app, "GET", "/products/apple", None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, json!({"stock": stock, "available": stock - reserved}));
 }
@@ -60,7 +60,10 @@ async fn get_reservation_returns_quantity_and_status(pool: PgPool) {
 
     let (status, body) = send(&app, "GET", "/reservations/0", None).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, json!({"id": 0, "quantity": 2, "status": "reserved"}));
+    assert_eq!(
+        body,
+        json!({"id": 0, "product": PRODUCT, "quantity": 2, "status": "reserved"})
+    );
 }
 
 #[sqlx::test]
@@ -74,7 +77,7 @@ async fn confirm_reduces_stock(pool: PgPool) {
     let (status, _) = send(&app, "POST", "/reservations/0/confirm", None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 
-    let (status, body) = send(&app, "GET", "/inventory", None).await;
+    let (status, body) = send(&app, "GET", "/products/apple", None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         body,
@@ -85,7 +88,7 @@ async fn confirm_reduces_stock(pool: PgPool) {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         body,
-        json!({"id": 0, "quantity": reserved, "status": "confirmed"})
+        json!({"id": 0, "product": PRODUCT, "quantity": reserved, "status": "confirmed"})
     );
 }
 
@@ -100,7 +103,7 @@ async fn cancel_restores_available(pool: PgPool) {
     let (status, _) = send(&app, "POST", "/reservations/0/cancel", None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 
-    let (status, body) = send(&app, "GET", "/inventory", None).await;
+    let (status, body) = send(&app, "GET", "/products/apple", None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, json!({"stock": stock, "available": stock}));
 
@@ -108,7 +111,7 @@ async fn cancel_restores_available(pool: PgPool) {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         body,
-        json!({"id": 0, "quantity": reserved, "status": "cancelled"})
+        json!({"id": 0, "product": PRODUCT, "quantity": reserved, "status": "cancelled"})
     );
 }
 
@@ -117,18 +120,18 @@ async fn reserve_over_available_is_conflict(pool: PgPool) {
     let app = app(pool).await;
     let stock = 5;
     restock(&app, stock).await;
-    let (_, before) = send(&app, "GET", "/inventory", None).await;
+    let (_, before) = send(&app, "GET", "/products/apple", None).await;
 
     let (status, _) = send(
         &app,
         "POST",
         "/reservations",
-        Some(json!({ "quantity": stock + 1 })),
+        Some(json!({ "product": PRODUCT, "quantity": stock + 1 })),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
 
-    let (_, after) = send(&app, "GET", "/inventory", None).await;
+    let (_, after) = send(&app, "GET", "/products/apple", None).await;
     assert_eq!(after, before);
 }
 
@@ -144,12 +147,12 @@ async fn reserve_over_available_with_reservations_is_conflict(pool: PgPool) {
         &app,
         "POST",
         "/reservations",
-        Some(json!({ "quantity": 3 })),
+        Some(json!({ "product": PRODUCT, "quantity": 3 })),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
 
-    let (_, body) = send(&app, "GET", "/inventory", None).await;
+    let (_, body) = send(&app, "GET", "/products/apple", None).await;
     assert_eq!(body, json!({"stock": 5, "available": 2}));
 }
 
@@ -159,7 +162,7 @@ async fn confirmed_reservation_cannot_change(pool: PgPool) {
     restock(&app, 5).await;
     reserve(&app, 2).await;
     send(&app, "POST", "/reservations/0/confirm", None).await;
-    let (_, inventory_before) = send(&app, "GET", "/inventory", None).await;
+    let (_, inventory_before) = send(&app, "GET", "/products/apple", None).await;
     let (_, reservation_before) = send(&app, "GET", "/reservations/0", None).await;
 
     for action in ["confirm", "cancel"] {
@@ -168,7 +171,7 @@ async fn confirmed_reservation_cannot_change(pool: PgPool) {
         assert_eq!(status, StatusCode::CONFLICT, "{action}");
     }
 
-    let (_, inventory_after) = send(&app, "GET", "/inventory", None).await;
+    let (_, inventory_after) = send(&app, "GET", "/products/apple", None).await;
     let (_, reservation_after) = send(&app, "GET", "/reservations/0", None).await;
     assert_eq!(inventory_after, inventory_before);
     assert_eq!(reservation_after, reservation_before);
@@ -180,7 +183,7 @@ async fn cancelled_reservation_cannot_change(pool: PgPool) {
     restock(&app, 5).await;
     reserve(&app, 2).await;
     send(&app, "POST", "/reservations/0/cancel", None).await;
-    let (_, inventory_before) = send(&app, "GET", "/inventory", None).await;
+    let (_, inventory_before) = send(&app, "GET", "/products/apple", None).await;
     let (_, reservation_before) = send(&app, "GET", "/reservations/0", None).await;
 
     for action in ["confirm", "cancel"] {
@@ -189,7 +192,7 @@ async fn cancelled_reservation_cannot_change(pool: PgPool) {
         assert_eq!(status, StatusCode::CONFLICT, "{action}");
     }
 
-    let (_, inventory_after) = send(&app, "GET", "/inventory", None).await;
+    let (_, inventory_after) = send(&app, "GET", "/products/apple", None).await;
     let (_, reservation_after) = send(&app, "GET", "/reservations/0", None).await;
     assert_eq!(inventory_after, inventory_before);
     assert_eq!(reservation_after, reservation_before);
@@ -199,12 +202,18 @@ async fn cancelled_reservation_cannot_change(pool: PgPool) {
 async fn zero_quantity_is_bad_request(pool: PgPool) {
     let app = app(pool).await;
 
-    for uri in ["/inventory/restock", "/reservations"] {
-        let (status, _) = send(&app, "POST", uri, Some(json!({ "quantity": 0 }))).await;
+    for uri in ["/products/apple/restock", "/reservations"] {
+        let (status, _) = send(
+            &app,
+            "POST",
+            uri,
+            Some(json!({ "product": PRODUCT, "quantity": 0 })),
+        )
+        .await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}");
     }
 
-    let (_, body) = send(&app, "GET", "/inventory", None).await;
+    let (_, body) = send(&app, "GET", "/products/apple", None).await;
     assert_eq!(body, json!({"stock": 0, "available": 0}));
 }
 
@@ -230,12 +239,12 @@ async fn rejected_body_returns_json_error(pool: PgPool) {
     for (body, expected) in [
         (Some(json!({})), StatusCode::UNPROCESSABLE_ENTITY),
         (
-            Some(json!({ "quantity": -1 })),
+            Some(json!({ "product": PRODUCT, "quantity": -1 })),
             StatusCode::UNPROCESSABLE_ENTITY,
         ),
         (None, StatusCode::BAD_REQUEST),
     ] {
-        for uri in ["/inventory/restock", "/reservations"] {
+        for uri in ["/products/apple/restock", "/reservations"] {
             let (status, response) = send(&app, "POST", uri, body.clone()).await;
             assert_eq!(status, expected, "{uri} {body:?}");
             assert!(response["error"].is_string(), "{uri} {body:?}: {response}");
@@ -247,18 +256,18 @@ async fn rejected_body_returns_json_error(pool: PgPool) {
 async fn restock_over_stock_limit_is_conflict(pool: PgPool) {
     let app = app(pool).await;
     restock(&app, MAX_STOCK).await;
-    let (_, before) = send(&app, "GET", "/inventory", None).await;
+    let (_, before) = send(&app, "GET", "/products/apple", None).await;
 
     let (status, _) = send(
         &app,
         "POST",
-        "/inventory/restock",
+        "/products/apple/restock",
         Some(json!({ "quantity": 1 })),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
 
-    let (status, after) = send(&app, "GET", "/inventory", None).await;
+    let (status, after) = send(&app, "GET", "/products/apple", None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(after, before);
 }
@@ -284,9 +293,17 @@ async fn database_failure_returns_json_error(pool: PgPool) {
     pool.close().await;
 
     for (method, uri, body) in [
-        ("GET", "/inventory", None),
-        ("POST", "/inventory/restock", Some(json!({ "quantity": 1 }))),
-        ("POST", "/reservations", Some(json!({ "quantity": 1 }))),
+        ("GET", "/products/apple", None),
+        (
+            "POST",
+            "/products/apple/restock",
+            Some(json!({ "quantity": 1 })),
+        ),
+        (
+            "POST",
+            "/reservations",
+            Some(json!({ "product": PRODUCT, "quantity": 1 })),
+        ),
         ("GET", "/reservations/0", None),
         ("POST", "/reservations/0/confirm", None),
         ("POST", "/reservations/0/cancel", None),
@@ -309,7 +326,13 @@ async fn concurrent_reserves_for_last_item_succeed_only_once(pool: PgPool) {
     for _ in 0..10 {
         let app = app.clone();
         requests.spawn(async move {
-            send(&app, "POST", "/reservations", Some(json!({"quantity": 1}))).await
+            send(
+                &app,
+                "POST",
+                "/reservations",
+                Some(json!({ "product": PRODUCT, "quantity": 1})),
+            )
+            .await
         });
     }
     let statuses: Vec<StatusCode> = requests
@@ -329,7 +352,7 @@ async fn concurrent_reserves_for_last_item_succeed_only_once(pool: PgPool) {
         .count();
     assert_eq!((created, conflicts), (1, 9), "statuses: {statuses:?}");
 
-    let (_, body) = send(&app, "GET", "/inventory", None).await;
+    let (_, body) = send(&app, "GET", "/products/apple", None).await;
     assert_eq!(body, json!({"stock": 1, "available": 0}));
 }
 
@@ -339,9 +362,17 @@ async fn request_without_valid_token_is_unauthorized(pool: PgPool) {
 
     for token in [None, Some("unknown-token")] {
         for (method, uri, body) in [
-            ("GET", "/inventory", None),
-            ("POST", "/inventory/restock", Some(json!({ "quantity": 1 }))),
-            ("POST", "/reservations", Some(json!({ "quantity": 1 }))),
+            ("GET", "/products/apple", None),
+            (
+                "POST",
+                "/products/apple/restock",
+                Some(json!({ "quantity": 1 })),
+            ),
+            (
+                "POST",
+                "/reservations",
+                Some(json!({ "product": PRODUCT, "quantity": 1 })),
+            ),
             ("GET", "/reservations/0", None),
             ("POST", "/reservations/0/confirm", None),
             ("POST", "/reservations/0/cancel", None),
@@ -364,14 +395,14 @@ async fn only_admin_can_restock(pool: PgPool) {
         &app,
         Some(ALICE),
         "POST",
-        "/inventory/restock",
+        "/products/apple/restock",
         Some(json!({ "quantity": 5 })),
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert!(response["error"].is_string(), "{response}");
 
-    let (_, body) = send_as(&app, Some(ALICE), "GET", "/inventory", None).await;
+    let (_, body) = send_as(&app, Some(ALICE), "GET", "/products/apple", None).await;
     assert_eq!(body, json!({"stock": 0, "available": 0}));
 }
 
@@ -443,7 +474,7 @@ async fn concurrent_confirms_and_restocks_keep_every_update(pool: PgPool) {
             send(
                 &restocking,
                 "POST",
-                "/inventory/restock",
+                "/products/apple/restock",
                 Some(json!({ "quantity": 1 })),
             )
             .await
@@ -453,7 +484,7 @@ async fn concurrent_confirms_and_restocks_keep_every_update(pool: PgPool) {
         assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
     }
 
-    let (_, body) = send(&app, "GET", "/inventory", None).await;
+    let (_, body) = send(&app, "GET", "/products/apple", None).await;
     assert_eq!(body, json!({"stock": PAIRS, "available": PAIRS}));
 }
 
@@ -523,7 +554,7 @@ async fn concurrent_confirms_of_same_reservation_ship_once(pool: PgPool) {
         .count();
     assert_eq!((confirmed, conflicts), (1, 9), "statuses: {statuses:?}");
 
-    let (_, body) = send(&app, "GET", "/inventory", None).await;
+    let (_, body) = send(&app, "GET", "/products/apple", None).await;
     assert_eq!(body, json!({"stock": 4, "available": 4}));
 }
 
@@ -544,14 +575,17 @@ async fn reserve_with_used_id_fails_without_overwriting(pool: PgPool) {
         Some(BOB),
         "POST",
         "/reservations",
-        Some(json!({ "quantity": 2 })),
+        Some(json!({ "product": PRODUCT, "quantity": 2 })),
     )
     .await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
 
     let (status, body) = send_as(&app, Some(ALICE), "GET", "/reservations/0", None).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, json!({"id": 0, "quantity": 1, "status": "reserved"}));
+    assert_eq!(
+        body,
+        json!({"id": 0, "product": PRODUCT, "quantity": 1, "status": "reserved"})
+    );
     let (status, _) = send_as(&app, Some(BOB), "GET", "/reservations/0", None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
@@ -605,7 +639,7 @@ async fn concurrent_confirm_and_cancel_of_same_reservation_apply_only_one(pool: 
         assert_eq!(body["status"], expected, "reservation {id}");
     }
     assert_eq!(succeeded.len() as u64, PAIRS);
-    let (_, body) = send(&app, "GET", "/inventory", None).await;
+    let (_, body) = send(&app, "GET", "/products/apple", None).await;
     let stock = PAIRS - confirmed;
     assert_eq!(body, json!({"stock": stock, "available": stock}));
 }
@@ -629,7 +663,7 @@ async fn rejection_carries_spec_outcome_as_code(pool: PgPool) {
         (
             "POST",
             "/reservations".to_string(),
-            Some(json!({ "quantity": 0 })),
+            Some(json!({ "product": PRODUCT, "quantity": 0 })),
             StatusCode::BAD_REQUEST,
             "InvalidQuantity",
         ),
@@ -650,13 +684,13 @@ async fn rejection_carries_spec_outcome_as_code(pool: PgPool) {
         (
             "POST",
             "/reservations".to_string(),
-            Some(json!({ "quantity": MAX_STOCK })),
+            Some(json!({ "product": PRODUCT, "quantity": MAX_STOCK })),
             StatusCode::CONFLICT,
             "AvailableShortage",
         ),
         (
             "POST",
-            "/inventory/restock".to_string(),
+            "/products/apple/restock".to_string(),
             Some(json!({ "quantity": 2 })),
             StatusCode::CONFLICT,
             "StockLimitExceeded",
@@ -667,4 +701,59 @@ async fn rejection_carries_spec_outcome_as_code(pool: PgPool) {
         assert_eq!(response["code"], code, "{method} {uri}: {response}");
         assert!(response["error"].is_string(), "{method} {uri}: {response}");
     }
+}
+
+// 商品ごとの在庫は互いに独立している。ある商品の在庫で、別の商品の取り置きは受けない
+#[sqlx::test]
+async fn products_are_independent(pool: PgPool) {
+    let app = app(pool).await;
+    restock(&app, 5).await;
+
+    let (status, response) = send(
+        &app,
+        "POST",
+        "/reservations",
+        Some(json!({ "product": "banana", "quantity": 1 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(response["code"], "AvailableShortage");
+
+    send(
+        &app,
+        "POST",
+        "/products/banana/restock",
+        Some(json!({ "quantity": 3 })),
+    )
+    .await;
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/reservations",
+        Some(json!({ "product": "banana", "quantity": 2 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let id = body["id"].as_u64().unwrap();
+    send(&app, "POST", &format!("/reservations/{id}/confirm"), None).await;
+
+    let (_, body) = send(&app, "GET", &format!("/reservations/{id}"), None).await;
+    assert_eq!(
+        body,
+        json!({"id": id, "product": "banana", "quantity": 2, "status": "confirmed"})
+    );
+    let (_, body) = send(&app, "GET", "/products/banana", None).await;
+    assert_eq!(body, json!({"stock": 1, "available": 1}));
+    let (_, body) = send(&app, "GET", "/products/apple", None).await;
+    assert_eq!(body, json!({"stock": 5, "available": 5}));
+}
+
+// 入荷したことのない商品は、在庫 0 として見える。存在を区別する 404 は返さない
+#[sqlx::test]
+async fn unknown_product_has_no_stock(pool: PgPool) {
+    let app = app(pool).await;
+
+    let (status, body) = send(&app, "GET", "/products/unknown", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({"stock": 0, "available": 0}));
 }

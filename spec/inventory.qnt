@@ -2,6 +2,7 @@ module inventory {
     type Status = Reserved | Confirmed | Cancelled
     type Reservation = {
         owner: str,
+        product: str,
         quantity: int,
         status: Status
     }
@@ -18,16 +19,23 @@ module inventory {
     // Rust 実装は在庫を PostgreSQL の BIGINT (i64) に保存できる範囲に制限する。値を変えると MBT で境界の挙動を比べられなくなる
     pure val MAX_STOCK = 2^63 - 1
 
-    var stock: int
+    // 一度でも入荷した商品だけがキーを持つ。入荷したことのない商品の在庫は 0 として扱う
+    var stock: str -> int
     var reservations: int -> Reservation
     var nextId: int
     var outcome: Outcome
 
     // inv3 の検査専用で Rust 実装には持たせない。アクション内で更新するため検査用モジュールには移せない
-    var restocked: int
+    var restocked: str -> int
 
-    def available: int = stock - reservations.keys()
-        .filter(id => reservations.get(id).status == Reserved)
+    def stockOf(product: str): int =
+        if (stock.keys().contains(product)) stock.get(product) else 0
+
+    def restockedOf(product: str): int =
+        if (restocked.keys().contains(product)) restocked.get(product) else 0
+
+    def available(product: str): int = stockOf(product) - reservations.keys()
+        .filter(id => reservations.get(id).product == product and reservations.get(id).status == Reserved)
         .fold(
             0, (acc, id) => acc + reservations.get(id).quantity
         )
@@ -37,10 +45,10 @@ module inventory {
         reservations.keys().contains(id) and reservations.get(id).owner == user
 
     action init = all {
-        stock' = 0,
+        stock' = Map(),
         reservations' = Map(),
         nextId' = 0,
-        restocked' = 0,
+        restocked' = Map(),
         outcome' = Ok,
     }
 
@@ -54,25 +62,28 @@ module inventory {
     }
 
     // 拒否の理由を調べる順番は Rust 実装と同じにする。複数の理由に当てはまるとき、どれを返すかも仕様の一部
-    action restock(quantity: int): bool =
+    // 在庫の上限は商品ごと。拒否した入荷では、商品のキーも作らない
+    action restock(product: str, quantity: int): bool =
         if (quantity <= 0) reject(InvalidQuantity)
-        else if (stock + quantity > MAX_STOCK) reject(StockLimitExceeded)
+        else if (stockOf(product) + quantity > MAX_STOCK) reject(StockLimitExceeded)
         else all {
-            stock' = stock + quantity,
+            stock' = stock.put(product, stockOf(product) + quantity),
             reservations' = reservations,
             nextId' = nextId,
-            restocked' = restocked + quantity,
+            restocked' = restocked.put(product, restockedOf(product) + quantity),
             outcome' = Ok,
         }
 
-    action reserve(user: str, quantity: int): bool =
+    // 入荷したことのない商品は販売可能数 0 なので、AvailableShortage で拒否する
+    action reserve(user: str, product: str, quantity: int): bool =
         if (quantity <= 0) reject(InvalidQuantity)
-        else if (quantity > available) reject(AvailableShortage)
+        else if (quantity > available(product)) reject(AvailableShortage)
         else all {
             stock' = stock,
             reservations' = reservations.put(
                 nextId, {
                     owner: user,
+                    product: product,
                     quantity: quantity,
                     status: Reserved
                 }
@@ -86,7 +97,7 @@ module inventory {
         if (not(visibleTo(user, id))) reject(NotFound)
         else if (reservations.get(id).status != Reserved) reject(NotReserved)
         else all {
-            stock' = stock - reservations.get(id).quantity,
+            stock' = stock.setBy(reservations.get(id).product, s => s - reservations.get(id).quantity),
             reservations' = reservations.setBy(
                 id, reservation => {
                     ...reservation,

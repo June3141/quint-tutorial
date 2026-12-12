@@ -2,7 +2,7 @@
 
 [Quint](https://github.com/quint-co/quint) で書いた仕様と、Rust で書いた API サーバーを照合する実験です。
 照合には [quint-connect](https://crates.io/crates/quint-connect) によるモデルベーステスト (MBT) を使います。
-題材は、1 種類の商品を対象にした在庫取り置き API です。
+題材は、商品ごとの在庫を取り置く API です。
 
 ## 構成
 
@@ -51,10 +51,11 @@ docker compose exec postgres psql -U postgres -d stock_reservation -c \
      ('admin', sha256(convert_to('admin-secret', 'UTF8')), true),
      ('alice', sha256(convert_to('alice-secret', 'UTF8')), false)"
 
-curl -X POST localhost:3000/inventory/restock -H 'Authorization: Bearer admin-secret' \
+curl -X POST localhost:3000/products/apple/restock -H 'Authorization: Bearer admin-secret' \
   -H 'Content-Type: application/json' -d '{"quantity": 3}'
 curl -X POST localhost:3000/reservations -H 'Authorization: Bearer alice-secret' \
-  -H 'Content-Type: application/json' -d '{"quantity": 1}'
+  -H 'Content-Type: application/json' -d '{"product": "apple", "quantity": 1}'
+curl localhost:3000/products/apple -H 'Authorization: Bearer alice-secret'
 ```
 
 `.env` で `POSTGRES_USER` や `POSTGRES_DB` を変えた場合は、`-U` と `-d` もそろえます。

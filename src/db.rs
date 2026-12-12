@@ -7,29 +7,36 @@ use crate::domain::inventory::{Inventory, Reservation, Status};
 // u64 と BIGINT の変換は `as` で済ませる。ドメインが在庫を i64::MAX 以下に抑え、
 // 変換で負の値になっても CHECK 制約が書き込みを拒むので、壊れた値は保存されない。
 
-/// 在庫の行を FOR UPDATE でロックしてから全体を読む。トランザクションの中で呼ぶこと。
+/// inventory の行を FOR UPDATE でロックしてから全体を読む。トランザクションの中で呼ぶこと。
 /// 行ロックが書き込みどうしを直列化するので、読んで書き戻す間に他の更新が割り込まない。
 ///
 /// 読み取りだけの API もこれを使う。ロックを取らずに読むと、在庫数と取り置きを別々の時点で読み、
 /// その間にコミットされた確定の分だけ販売可能数がずれる。
-/// 取り置きは在庫の行をロックした後に読むこと。分離レベルは PostgreSQL 既定の READ COMMITTED を前提とし、
+/// 商品と取り置きは inventory の行をロックした後に読むこと。分離レベルは PostgreSQL 既定の READ COMMITTED を前提とし、
 /// ロックを待った後の文は、直前にロックを持っていたトランザクションのコミットまで見える。
 // shortcut: 取り置きを毎回すべて読むので、件数に比例して遅くなる。取り置きが数万件を超えたら、
 // 販売可能数を集計クエリで求め、対象の取り置き 1 行だけを読む形に変える
 pub async fn load(conn: &mut PgConnection) -> Result<Inventory, sqlx::Error> {
-    let (stock, next_id): (i64, i64) =
-        sqlx::query_as("SELECT stock, next_id FROM inventory FOR UPDATE")
-            .fetch_one(&mut *conn)
-            .await?;
+    let (next_id,): (i64,) = sqlx::query_as("SELECT next_id FROM inventory FOR UPDATE")
+        .fetch_one(&mut *conn)
+        .await?;
 
-    let rows: Vec<(i64, String, i64, String)> =
-        sqlx::query_as("SELECT id, owner, quantity, status FROM reservations")
+    let products: Vec<(String, i64)> = sqlx::query_as("SELECT id, stock FROM products")
+        .fetch_all(&mut *conn)
+        .await?;
+    let stock = products
+        .into_iter()
+        .map(|(id, stock)| (id, stock as u64))
+        .collect();
+
+    let rows: Vec<(i64, String, String, i64, String)> =
+        sqlx::query_as("SELECT id, owner, product, quantity, status FROM reservations")
             .fetch_all(&mut *conn)
             .await?;
 
     let reservations = rows
         .into_iter()
-        .map(|(id, owner, quantity, status)| {
+        .map(|(id, owner, product, quantity, status)| {
             let status = match status.as_str() {
                 "reserved" => Status::Reserved,
                 "confirmed" => Status::Confirmed,
@@ -44,6 +51,7 @@ pub async fn load(conn: &mut PgConnection) -> Result<Inventory, sqlx::Error> {
                 id as u64,
                 Reservation {
                     owner,
+                    product,
                     quantity: quantity as u64,
                     status,
                 },
@@ -51,16 +59,31 @@ pub async fn load(conn: &mut PgConnection) -> Result<Inventory, sqlx::Error> {
         })
         .collect::<Result<BTreeMap<_, _>, _>>()?;
 
-    Ok(Inventory::restore(
-        stock as u64,
-        reservations,
-        next_id as u64,
-    ))
+    Ok(Inventory::restore(stock, reservations, next_id as u64))
 }
 
-pub async fn save_stock(conn: &mut PgConnection, inventory: &Inventory) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE inventory SET stock = $1, next_id = $2")
-        .bind(inventory.stock() as i64)
+/// 商品の在庫を書く。初めて入荷した商品はここで行ができる
+pub async fn save_stock(
+    conn: &mut PgConnection,
+    inventory: &Inventory,
+    product: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO products (id, stock) VALUES ($1, $2)
+         ON CONFLICT (id) DO UPDATE SET stock = EXCLUDED.stock",
+    )
+    .bind(product)
+    .bind(inventory.stock_of(product) as i64)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+pub async fn save_next_id(
+    conn: &mut PgConnection,
+    inventory: &Inventory,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE inventory SET next_id = $1")
         .bind(inventory.next_id() as i64)
         .execute(conn)
         .await?;
@@ -82,10 +105,13 @@ pub async fn insert_reservation(
     id: u64,
 ) -> Result<(), sqlx::Error> {
     let reservation = &inventory.reservations()[&id];
-    sqlx::query("INSERT INTO reservations (id, owner, quantity, status) VALUES ($1, $2, $3, $4)")
-        .bind(id as i64)
-        .bind(&reservation.owner)
-        .bind(reservation.quantity as i64)
+    sqlx::query(
+        "INSERT INTO reservations (id, owner, product, quantity, status) VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(id as i64)
+    .bind(&reservation.owner)
+    .bind(&reservation.product)
+    .bind(reservation.quantity as i64)
         .bind(status_text(reservation.status))
         .execute(conn)
         .await?;
