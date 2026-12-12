@@ -22,6 +22,7 @@ async fn health() -> &'static str {
 pub fn router(pool: PgPool) -> Router {
     Router::new()
         .route("/health", get(health))
+        .route("/users", post(register_user))
         .route("/products/{product}", get(get_product))
         .route("/products/{product}/restock", post(restock))
         .route("/reservations", post(reserve))
@@ -62,6 +63,8 @@ pub const MAX_BATCH_ITEMS: usize = 100;
 enum ApiError {
     Inventory(InventoryError),
     TooManyItems,
+    InvalidUserId,
+    UserExists,
     Database(sqlx::Error),
     Unauthorized,
     Forbidden,
@@ -89,6 +92,16 @@ impl IntoResponse for ApiError {
                     "code": "TooManyItems",
                     "error": format!("at most {MAX_BATCH_ITEMS} items can be reserved at once"),
                 })),
+            )
+                .into_response(),
+            Self::InvalidUserId => (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "code": "InvalidUserId", "error": "user id must not be empty" })),
+            )
+                .into_response(),
+            Self::UserExists => (
+                StatusCode::CONFLICT,
+                Json(json!({ "code": "UserExists", "error": "user already exists" })),
             )
                 .into_response(),
             Self::Unauthorized => (
@@ -196,6 +209,38 @@ async fn get_product(
         stock: inventory.stock_of(&product),
         available: inventory.available(&product),
     }))
+}
+
+#[derive(Deserialize)]
+struct RegisterUserRequest {
+    id: String,
+    #[serde(default)]
+    admin: bool,
+}
+
+#[derive(Serialize)]
+struct RegisterUserResponse {
+    token: String,
+}
+
+/// トークンは登録時の応答でだけ返す。DB にはハッシュしかないので、失くしたら登録し直すしかない
+async fn register_user(
+    user: User,
+    State(pool): State<PgPool>,
+    JsonBody(request): JsonBody<RegisterUserRequest>,
+) -> Result<(StatusCode, Json<RegisterUserResponse>), ApiError> {
+    if !user.admin {
+        return Err(ApiError::Forbidden);
+    }
+    if request.id.is_empty() {
+        return Err(ApiError::InvalidUserId);
+    }
+
+    let token = db::insert_user(&pool, &request.id, request.admin)
+        .await?
+        .ok_or(ApiError::UserExists)?;
+
+    Ok((StatusCode::CREATED, Json(RegisterUserResponse { token })))
 }
 
 #[derive(Deserialize)]
