@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use axum::http::StatusCode;
 use serde_json::json;
 use sqlx::PgPool;
@@ -565,7 +567,7 @@ async fn reserve_with_used_id_fails_without_overwriting(pool: PgPool) {
     let app = app(pool.clone()).await;
     restock(&app, 5).await;
     reserve_as(&app, ALICE, 1).await;
-    sqlx::query("UPDATE inventory SET next_id = 0")
+    sqlx::query("SELECT setval('reservation_ids', 0, false)")
         .execute(&pool)
         .await
         .unwrap();
@@ -756,4 +758,101 @@ async fn unknown_product_has_no_stock(pool: PgPool) {
     let (status, body) = send(&app, "GET", "/products/unknown", None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, json!({"stock": 0, "available": 0}));
+}
+
+// 商品ごとのロック。ある商品の行がロックされている間も、別の商品への操作は待たずに終わり、同じ商品への操作は待つ
+#[sqlx::test]
+async fn lock_is_per_product(pool: PgPool) {
+    warm_up(&pool).await;
+    let app = app(pool.clone()).await;
+    restock(&app, 5).await;
+    send(
+        &app,
+        "POST",
+        "/products/banana/restock",
+        Some(json!({ "quantity": 5 })),
+    )
+    .await;
+
+    // 実装と同じ強さのロックを取る。FOR UPDATE だと、取り置きの外部キーの確認までそれを待つので、
+    // 商品の行をロックしない実装でも同じ商品への操作が待ってしまい、区別できない
+    let mut holder = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM products WHERE id = 'apple' FOR NO KEY UPDATE")
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+
+    let other = tokio::time::timeout(
+        Duration::from_secs(5),
+        send(
+            &app,
+            "POST",
+            "/reservations",
+            Some(json!({ "product": "banana", "quantity": 1 })),
+        ),
+    )
+    .await
+    .expect("banana waited for the lock on apple");
+    assert_eq!(other.0, StatusCode::CREATED, "{}", other.1);
+
+    let same = tokio::spawn({
+        let app = app.clone();
+        async move {
+            send(
+                &app,
+                "POST",
+                "/reservations",
+                Some(json!({ "product": "apple", "quantity": 1 })),
+            )
+            .await
+        }
+    });
+    // 待っていることは、終わらないことでしか確かめられない。短すぎると、ロックを無視した実装でも終わっていない
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!same.is_finished(), "apple did not wait for the lock");
+
+    holder.rollback().await.unwrap();
+    let (status, body) = same.await.unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+}
+
+// spec/concurrent_operations.qnt の sameIdForOtherProductTest と同じく、別の商品への取り置きを同時に送る。
+// 商品ごとのロックだけで、次の ID を読んで +1 する採番を続けると、同じ ID を受け取って主キーの重複で失敗する
+#[sqlx::test]
+async fn concurrent_reserves_on_different_products_get_distinct_ids(pool: PgPool) {
+    // 割り込みは読み書きの狭い隙間でしか起きないので、回数を増やして起きやすくする
+    const PER_PRODUCT: u64 = 10;
+    warm_up(&pool).await;
+    let app = app(pool).await;
+    for product in ["apple", "banana"] {
+        send(
+            &app,
+            "POST",
+            &format!("/products/{product}/restock"),
+            Some(json!({ "quantity": PER_PRODUCT })),
+        )
+        .await;
+    }
+
+    let mut requests = tokio::task::JoinSet::new();
+    for _ in 0..PER_PRODUCT {
+        for product in ["apple", "banana"] {
+            let app = app.clone();
+            requests.spawn(async move {
+                send(
+                    &app,
+                    "POST",
+                    "/reservations",
+                    Some(json!({ "product": product, "quantity": 1 })),
+                )
+                .await
+            });
+        }
+    }
+    let mut ids = std::collections::BTreeSet::new();
+    for (status, body) in requests.join_all().await {
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        ids.insert(body["id"].as_u64().unwrap());
+    }
+    assert_eq!(ids.len() as u64, 2 * PER_PRODUCT);
 }
