@@ -43,22 +43,26 @@ task run      # .env を読んで localhost:3000 で API サーバーを起動�
 
 `/health` 以外の API は `Authorization: Bearer <トークン>` が必要です。
 入荷は管理者だけができ、取り置きは作った本人だけが照会・確定・取り消しできます。
-利用者は DB に直接登録します。
+最初の管理者だけは DB に直接登録し、それ以降の利用者は管理者が `POST /users` で登録します。
 トークンは平文では保存せず、SHA-256 だけを持ちます。
+`POST /users` が返すトークンは、その応答でしか見られません。
 
 ```bash
 docker compose exec postgres psql -U postgres -d stock_reservation -c \
   "INSERT INTO users (id, token_hash, admin) VALUES
-     ('admin', sha256(convert_to('admin-secret', 'UTF8')), true),
-     ('alice', sha256(convert_to('alice-secret', 'UTF8')), false)"
+     ('admin', sha256(convert_to('admin-secret', 'UTF8')), true)"
+
+# alice を一般利用者として登録し、返ってきたトークンを使う。管理者にするなら "admin": true を足す
+ALICE=$(curl -s -X POST localhost:3000/users -H 'Authorization: Bearer admin-secret' \
+  -H 'Content-Type: application/json' -d '{"id": "alice"}' | jq -r .token)
 
 curl -X POST localhost:3000/products/apple/restock -H 'Authorization: Bearer admin-secret' \
   -H 'Content-Type: application/json' -d '{"quantity": 3}'
-curl -X POST localhost:3000/reservations -H 'Authorization: Bearer alice-secret' \
+curl -X POST localhost:3000/reservations -H "Authorization: Bearer $ALICE" \
   -H 'Content-Type: application/json' -d '{"product": "apple", "quantity": 1}'
-curl localhost:3000/products/apple -H 'Authorization: Bearer alice-secret'
+curl localhost:3000/products/apple -H "Authorization: Bearer $ALICE"
 # 複数の商品をまとめて取り置く。全部成功するか、全部取り消すかのどちらか
-curl -X POST localhost:3000/reservations/batch -H 'Authorization: Bearer alice-secret' \
+curl -X POST localhost:3000/reservations/batch -H "Authorization: Bearer $ALICE" \
   -H 'Content-Type: application/json' \
   -d '{"items": [{"product": "apple", "quantity": 1}, {"product": "banana", "quantity": 2}]}'
 ```
