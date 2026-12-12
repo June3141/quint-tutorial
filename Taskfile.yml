@@ -44,6 +44,11 @@ tasks:
     cmds:
       - docker compose up -d --wait
 
+  run:
+    desc: .env を読んで localhost:3000 で API サーバーを起動する
+    cmds:
+      - cargo run
+
   fmt:
     desc: Rust のコードを整形する
     cmds:

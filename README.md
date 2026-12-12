@@ -33,7 +33,7 @@ task db:up    # PostgreSQL を起動
 task ci       # 整形チェック・lint・Quint の検査・Rust のテストをまとめて実行
 task quint    # Quint の仕様だけを検査
 task test     # Rust のテストを実行 (MBT は内部で quint を呼ぶ)
-cargo run     # localhost:3000 で API サーバーを起動 (.env は読まないので DATABASE_URL を export しておく)
+task run      # .env を読んで localhost:3000 で API サーバーを起動。ログは RUST_LOG で絞れる
 ```
 
 ## 利用者の登録
