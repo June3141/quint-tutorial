@@ -11,6 +11,8 @@ vars:
   OPERATIONS_SPEC: spec/concurrent_operations_test.qnt
   OPERATIONS_MAIN: concurrentOperationsTest
   OPERATIONS_NO_LOCK: concurrentOperationsNoLock
+  OPERATIONS_SHARED_COUNTER: concurrentOperationsSharedCounter
+  OPERATIONS_GLOBAL_LOCK: concurrentOperationsGlobalLock
 
 tasks:
   quint:
@@ -32,6 +34,7 @@ tasks:
       - quint test {{.SPEC}} --main={{.MAIN}}
       - quint test {{.OPERATIONS_SPEC}} --main={{.OPERATIONS_MAIN}}
       - quint test {{.OPERATIONS_SPEC}} --main={{.OPERATIONS_NO_LOCK}}
+      - quint test {{.OPERATIONS_SPEC}} --main={{.OPERATIONS_SHARED_COUNTER}}
 
   quint:run:
     desc: ランダムな操作列で invariant が破れないか探索する
@@ -51,9 +54,12 @@ tasks:
       # 宣言した invariant は --invariant なしでも検査される
       - quint run {{.OPERATIONS_SPEC}} --main={{.OPERATIONS_MAIN}} --max-steps=30
       # observation は届かないと失敗する。--observation を付けると届いた時点で探索が止まるので、invariant の検査とは別に回す
-      - quint run {{.OPERATIONS_SPEC}} --main={{.OPERATIONS_MAIN}} --max-steps=30 --observation=someoneConfirmed
+      - for: [someoneConfirmed, parallel]
+        cmd: quint run {{.OPERATIONS_SPEC}} --main={{.OPERATIONS_MAIN}} --max-steps=30 --observation={{.ITEM}}
       - for: [lostUpdate, oversold, doubleShipped]
         cmd: quint run {{.OPERATIONS_SPEC}} --main={{.OPERATIONS_NO_LOCK}} --max-steps=30 --observation={{.ITEM}}
+      - quint run {{.OPERATIONS_SPEC}} --main={{.OPERATIONS_SHARED_COUNTER}} --max-steps=30 --observation=duplicateId
+      - quint run {{.OPERATIONS_SPEC}} --main={{.OPERATIONS_GLOBAL_LOCK}} --max-steps=30
 
   db:up:
     desc: PostgreSQL を起動し、接続を受け付けるまで待つ
