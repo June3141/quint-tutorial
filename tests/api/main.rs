@@ -674,3 +674,45 @@ async fn concurrent_confirms_of_same_reservation_ship_once(pool: PgPool) {
     let (_, body) = send(&app, "GET", "/inventory", None).await;
     assert_eq!(body, json!({"stock": 4, "available": 4}));
 }
+
+// next_id が既存の ID より小さく戻っていると、新しい取り置きが既存の ID を受け取る。
+// そのとき既存の取り置きを黙って上書きせず、失敗させる。DB を手で直した後やバックアップの復元で起こりうる
+#[sqlx::test]
+async fn reserve_with_used_id_fails_without_overwriting(pool: PgPool) {
+    let app = app(pool.clone()).await;
+    send(
+        &app,
+        "POST",
+        "/inventory/restock",
+        Some(json!({ "quantity": 5 })),
+    )
+    .await;
+    send_as(
+        &app,
+        Some(ALICE),
+        "POST",
+        "/reservations",
+        Some(json!({ "quantity": 1 })),
+    )
+    .await;
+    sqlx::query("UPDATE inventory SET next_id = 0")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let (status, _) = send_as(
+        &app,
+        Some(BOB),
+        "POST",
+        "/reservations",
+        Some(json!({ "quantity": 2 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+
+    let (status, body) = send_as(&app, Some(ALICE), "GET", "/reservations/0", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({"id": 0, "quantity": 1, "status": "reserved"}));
+    let (status, _) = send_as(&app, Some(BOB), "GET", "/reservations/0", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
