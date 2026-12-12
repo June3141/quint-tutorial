@@ -42,6 +42,11 @@ module inventoryTest {
     observation reachedStockLimit = stock.keys().exists(p => stock.get(p) == MAX_STOCK)
     observation someoneConfirmed = reservations.keys().exists(id => statusOf(id) == Confirmed)
     observation someoneCancelled = reservations.keys().exists(id => statusOf(id) == Cancelled)
+    // 商品をまたぐ誤り (別の商品の在庫を減らす等) は、複数の商品に取り置きが並ぶ状態でしか現れない
+    observation twoProductsReserved = reservations.keys()
+        .filter(id => statusOf(id) == Reserved)
+        .map(id => reservations.get(id).product)
+        .size() >= 2
     observation rejectedAsInvalidQuantity = outcome == InvalidQuantity
     observation rejectedAsNotFound = outcome == NotFound
     observation rejectedAsNotReserved = outcome == NotReserved
