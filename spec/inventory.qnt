@@ -214,6 +214,25 @@ module inventoryTest {
             )
     }
 
+    // 取り置きが 1 件もないと available == stock なので、在庫数と比べる誤りを区別できない。
+    // 先に取り置いてから、在庫数以内だが販売可能数を超える数量を試す
+    run reserveOverAvailableWithReservationsIsRejectedTest = {
+        nondet n = 2.to(10).oneOf()
+        nondet m = 1.to(n - 1).oneOf()
+        nondet k = (n - m + 1).to(n).oneOf()
+
+        init
+            .then(restock(n))
+            .then(reserve("alice", m))
+            .then(reserve("bob", k))
+            .expect(
+                stock == n
+                and available == n - m
+                and nextId == 1
+                and reservations.keys().size() == 1
+            )
+    }
+
     run restockOverLimitIsRejectedTest = {
         nondet n = 1.to(10).oneOf()
 
