@@ -73,7 +73,7 @@ impl Inventory {
         Ok(())
     }
 
-    pub fn reserve(&mut self, quantity: u64) -> Result<u64, InventoryError> {
+    pub fn reserve(&mut self, user: &str, quantity: u64) -> Result<u64, InventoryError> {
         if quantity == 0 {
             return Err(InventoryError::InvalidQuantity);
         }
@@ -91,6 +91,7 @@ impl Inventory {
         self.reservations.insert(
             id,
             Reservation {
+                owner: user.to_owned(),
                 quantity,
                 status: Status::Reserved,
             },
@@ -100,11 +101,23 @@ impl Inventory {
         Ok(id)
     }
 
-    pub fn confirm(&mut self, id: u64) -> Result<(), InventoryError> {
-        let reservation = self
-            .reservations
+    /// 持ち主以外には、存在しない ID と同じく NotFound を返す。ID の存在も状態も教えない
+    pub fn reservation(&self, user: &str, id: u64) -> Result<&Reservation, InventoryError> {
+        self.reservations
+            .get(&id)
+            .filter(|reservation| reservation.owner == user)
+            .ok_or(InventoryError::NotFound { id })
+    }
+
+    fn reservation_mut(&mut self, user: &str, id: u64) -> Result<&mut Reservation, InventoryError> {
+        self.reservations
             .get_mut(&id)
-            .ok_or(InventoryError::NotFound { id })?;
+            .filter(|reservation| reservation.owner == user)
+            .ok_or(InventoryError::NotFound { id })
+    }
+
+    pub fn confirm(&mut self, user: &str, id: u64) -> Result<(), InventoryError> {
+        let reservation = self.reservation_mut(user, id)?;
 
         if reservation.status != Status::Reserved {
             return Err(InventoryError::NotReserved {
@@ -114,16 +127,14 @@ impl Inventory {
         }
 
         reservation.status = Status::Confirmed;
-        self.stock -= reservation.quantity;
+        let quantity = reservation.quantity;
+        self.stock -= quantity;
 
         Ok(())
     }
 
-    pub fn cancel(&mut self, id: u64) -> Result<(), InventoryError> {
-        let reservation = self
-            .reservations
-            .get_mut(&id)
-            .ok_or(InventoryError::NotFound { id })?;
+    pub fn cancel(&mut self, user: &str, id: u64) -> Result<(), InventoryError> {
+        let reservation = self.reservation_mut(user, id)?;
 
         if reservation.status != Status::Reserved {
             return Err(InventoryError::NotReserved {
