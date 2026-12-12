@@ -2,7 +2,7 @@ use axum::http::StatusCode;
 use serde_json::json;
 use sqlx::PgPool;
 
-use client::{ALICE, BOB, app, send, send_as};
+use client::{ALICE, BOB, app, send, send_as, warm_up};
 
 mod client;
 
@@ -357,14 +357,7 @@ async fn database_failure_returns_json_error(pool: PgPool) {
 // 取り置きの読み書きの間に割り込まれると、複数のリクエストが成功して売り越す
 #[sqlx::test]
 async fn concurrent_reserves_for_last_item_succeed_only_once(pool: PgPool) {
-    // 接続を先に開いておく。開いていないと、最初のリクエストが新しい接続を待つ他を
-    // 追い越して終わってしまい、読み書きの間に割り込みが起きない
-    let mut warm = tokio::task::JoinSet::new();
-    for _ in 0..5 {
-        let pool = pool.clone();
-        warm.spawn(async move { pool.acquire().await.unwrap() });
-    }
-    drop(warm.join_all().await);
+    warm_up(&pool).await;
     let app = app(pool).await;
     send(
         &app,
@@ -494,4 +487,60 @@ async fn others_reservation_is_not_found(pool: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
+// spec/concurrent_operations.qnt の反例と同じく、確定と入荷を同時に走らせる。
+// 読んでから在庫数を書き戻すまでに割り込まれると、どちらかの更新が上書きで消える
+#[sqlx::test]
+async fn concurrent_confirms_and_restocks_keep_every_update(pool: PgPool) {
+    // 割り込みは読み書きの狭い隙間でしか起きないので、回数を増やして起きやすくする
+    const PAIRS: u64 = 20;
+    warm_up(&pool).await;
+    let app = app(pool).await;
+    send(
+        &app,
+        "POST",
+        "/inventory/restock",
+        Some(json!({ "quantity": PAIRS })),
+    )
+    .await;
+    for _ in 0..PAIRS {
+        send(
+            &app,
+            "POST",
+            "/reservations",
+            Some(json!({ "quantity": 1 })),
+        )
+        .await;
+    }
+
+    let mut requests = tokio::task::JoinSet::new();
+    for id in 0..PAIRS {
+        let confirming = app.clone();
+        requests.spawn(async move {
+            send(
+                &confirming,
+                "POST",
+                &format!("/reservations/{id}/confirm"),
+                None,
+            )
+            .await
+        });
+        let restocking = app.clone();
+        requests.spawn(async move {
+            send(
+                &restocking,
+                "POST",
+                "/inventory/restock",
+                Some(json!({ "quantity": 1 })),
+            )
+            .await
+        });
+    }
+    for (status, body) in requests.join_all().await {
+        assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    }
+
+    let (_, body) = send(&app, "GET", "/inventory", None).await;
+    assert_eq!(body, json!({"stock": PAIRS, "available": PAIRS}));
 }

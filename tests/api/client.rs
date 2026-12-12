@@ -69,3 +69,14 @@ pub async fn send_as(
 
     (status, body)
 }
+
+/// 接続を先に開いておく。開いていないと、最初のリクエストが新しい接続を待つ他を
+/// 追い越して終わってしまい、同時に送ったつもりのリクエストの間で割り込みが起きない
+pub async fn warm_up(pool: &PgPool) {
+    let mut connections = tokio::task::JoinSet::new();
+    for _ in 0..5 {
+        let pool = pool.clone();
+        connections.spawn(async move { pool.acquire().await.unwrap() });
+    }
+    drop(connections.join_all().await);
+}
