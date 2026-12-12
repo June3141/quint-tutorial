@@ -48,6 +48,7 @@ tasks:
           - reachedStockLimit
           - someoneConfirmed
           - someoneCancelled
+          - twoProductsReserved
           - rejectedAsInvalidQuantity
           - rejectedAsNotFound
           - rejectedAsNotReserved
