@@ -10,6 +10,18 @@ pub enum Status {
     Reserved,
 }
 
+#[derive(Deserialize, Debug, PartialEq, Eq, Clone, Default)]
+#[serde(tag = "tag")]
+pub enum Outcome {
+    #[default]
+    Ok,
+    InvalidQuantity,
+    NotFound,
+    NotReserved,
+    AvailableShortage,
+    StockLimitExceeded,
+}
+
 #[derive(Deserialize, Debug, PartialEq, Eq)]
 pub struct Reservation {
     pub owner: String,
@@ -23,4 +35,5 @@ pub struct Inventory {
     pub stock: u64,
     pub reservations: BTreeMap<u64, Reservation>,
     pub next_id: u64,
+    pub outcome: Outcome,
 }

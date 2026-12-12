@@ -40,7 +40,15 @@ tasks:
     desc: ランダムな操作列で invariant が破れないか探索する
     cmds:
       - quint run {{.SPEC}} --main={{.MAIN}}
-      - for: [reachedStockLimit, someoneConfirmed, someoneCancelled]
+      - for:
+          - reachedStockLimit
+          - someoneConfirmed
+          - someoneCancelled
+          - rejectedAsInvalidQuantity
+          - rejectedAsNotFound
+          - rejectedAsNotReserved
+          - rejectedAsAvailableShortage
+          - rejectedAsStockLimitExceeded
         cmd: quint run {{.SPEC}} --main={{.MAIN}} --observation={{.ITEM}}
       - quint run {{.CONCURRENCY_SPEC}} --main={{.CONCURRENCY_MAIN}} --invariant=noOversell
       # 入荷はいつでも始められて実行が終わらないので、探索の長さを固定する。

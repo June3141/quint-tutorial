@@ -32,29 +32,36 @@ module inventoryTest {
     observation reachedStockLimit = stock == MAX_STOCK
     observation someoneConfirmed = reservations.keys().exists(id => statusOf(id) == Confirmed)
     observation someoneCancelled = reservations.keys().exists(id => statusOf(id) == Cancelled)
+    observation rejectedAsInvalidQuantity = outcome == InvalidQuantity
+    observation rejectedAsNotFound = outcome == NotFound
+    observation rejectedAsNotReserved = outcome == NotReserved
+    observation rejectedAsAvailableShortage = outcome == AvailableShortage
+    observation rejectedAsStockLimitExceeded = outcome == StockLimitExceeded
 
     action doRestock = {
         // MAX_STOCK を混ぜないと上限での拒否がランダム探索と MBT に現れない
-        nondet quantity = 1.to(3).union(Set(MAX_STOCK)).oneOf()
+        // 0 は数量の誤り、MAX_STOCK は上限での拒否を探索と MBT に出すために混ぜる
+        nondet quantity = 0.to(3).union(Set(MAX_STOCK)).oneOf()
         restock(quantity)
     }
 
     action doReserve = {
         nondet user = USERS.oneOf()
-        nondet quantity = 1.to(3).oneOf()
+        nondet quantity = 0.to(3).oneOf()
         reserve(user, quantity)
     }
 
-    // 持ち主以外の操作も選ばれるよう、user は id と独立に選ぶ
+    // 持ち主以外の操作も選ばれるよう、user は id と独立に選ぶ。
+    // 未発行の ID (nextId) も混ぜ、存在しない取り置きへの操作も探索に出す
     action doConfirm = {
         nondet user = USERS.oneOf()
-        nondet id = reservations.keys().oneOf()
+        nondet id = reservations.keys().union(Set(nextId)).oneOf()
         confirm(user, id)
     }
 
     action doCancel = {
         nondet user = USERS.oneOf()
-        nondet id = reservations.keys().oneOf()
+        nondet id = reservations.keys().union(Set(nextId)).oneOf()
         cancel(user, id)
     }
 
@@ -101,6 +108,7 @@ module inventoryTest {
                 and available == n
                 and nextId == 0
                 and reservations.keys().size() == 0
+                and outcome == AvailableShortage
             )
     }
 
@@ -120,6 +128,7 @@ module inventoryTest {
                 and available == n - m
                 and nextId == 1
                 and reservations.keys().size() == 1
+                and outcome == AvailableShortage
             )
     }
 
@@ -133,6 +142,7 @@ module inventoryTest {
                 stock == MAX_STOCK
                 and available == MAX_STOCK
                 and restocked == MAX_STOCK
+                and outcome == StockLimitExceeded
             )
     }
 
@@ -146,9 +156,9 @@ module inventoryTest {
             .then(confirm("alice", 0))
             .expect(onlyReservationIs(n - m, n - m, Confirmed))
             .then(cancel("alice", 0))
-            .expect(onlyReservationIs(n - m, n - m, Confirmed))
+            .expect(onlyReservationIs(n - m, n - m, Confirmed) and outcome == NotReserved)
             .then(confirm("alice", 0))
-            .expect(onlyReservationIs(n - m, n - m, Confirmed))
+            .expect(onlyReservationIs(n - m, n - m, Confirmed) and outcome == NotReserved)
     }
 
     run cancelledCannotChangeTest = {
@@ -161,9 +171,9 @@ module inventoryTest {
             .then(cancel("alice", 0))
             .expect(onlyReservationIs(n, n, Cancelled))
             .then(confirm("alice", 0))
-            .expect(onlyReservationIs(n, n, Cancelled))
+            .expect(onlyReservationIs(n, n, Cancelled) and outcome == NotReserved)
             .then(cancel("alice", 0))
-            .expect(onlyReservationIs(n, n, Cancelled))
+            .expect(onlyReservationIs(n, n, Cancelled) and outcome == NotReserved)
     }
 
     run othersCannotTouchReservationTest = {
@@ -174,9 +184,9 @@ module inventoryTest {
             .then(restock(n))
             .then(reserve("alice", m))
             .then(confirm("bob", 0))
-            .expect(onlyReservationIs(n, n - m, Reserved))
+            .expect(onlyReservationIs(n, n - m, Reserved) and outcome == NotFound)
             .then(cancel("bob", 0))
-            .expect(onlyReservationIs(n, n - m, Reserved))
+            .expect(onlyReservationIs(n, n - m, Reserved) and outcome == NotFound)
             .then(confirm("alice", 0))
             .expect(onlyReservationIs(n - m, n - m, Confirmed))
     }
