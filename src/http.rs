@@ -56,8 +56,12 @@ impl IntoResponse for InventoryError {
     }
 }
 
+/// まとめての取り置きで、1 回に書ける商品の数。超えると 1 つのリクエストが多数の行のロックを長く持ち、他の取り置きを止められる
+pub const MAX_BATCH_ITEMS: usize = 100;
+
 enum ApiError {
     Inventory(InventoryError),
+    TooManyItems,
     Database(sqlx::Error),
     Unauthorized,
     Forbidden,
@@ -79,6 +83,14 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         match self {
             Self::Inventory(error) => error.into_response(),
+            Self::TooManyItems => (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "code": "TooManyItems",
+                    "error": format!("at most {MAX_BATCH_ITEMS} items can be reserved at once"),
+                })),
+            )
+                .into_response(),
             Self::Unauthorized => (
                 StatusCode::UNAUTHORIZED,
                 [(header::WWW_AUTHENTICATE, "Bearer")],
@@ -265,6 +277,9 @@ async fn reserve_batch(
 ) -> Result<(StatusCode, Json<BatchReserveResponse>), ApiError> {
     if request.items.is_empty() {
         return Err(InventoryError::InvalidQuantity.into());
+    }
+    if request.items.len() > MAX_BATCH_ITEMS {
+        return Err(ApiError::TooManyItems);
     }
 
     let mut tx = pool.begin().await?;
