@@ -9,6 +9,8 @@ vars:
   MAIN: inventoryTest
   CONCURRENCY_SPEC: spec/concurrency.qnt
   CONCURRENCY_MAIN: concurrencyTest
+  OPERATIONS_SPEC: spec/concurrent_operations.qnt
+  OPERATIONS_MAIN: concurrentOperationsTest
 
 tasks:
   quint:
@@ -23,6 +25,7 @@ tasks:
     cmds:
       - quint typecheck {{.SPEC}}
       - quint typecheck {{.CONCURRENCY_SPEC}}
+      - quint typecheck {{.OPERATIONS_SPEC}}
 
   quint:test:
     desc: 名前が Test で終わる run を実行する
@@ -34,6 +37,7 @@ tasks:
     cmds:
       - quint run {{.SPEC}} --main={{.MAIN}} --invariant=invariants
       - quint run {{.CONCURRENCY_SPEC}} --main={{.CONCURRENCY_MAIN}} --invariant=noOversell
+      - quint run {{.OPERATIONS_SPEC}} --main={{.OPERATIONS_MAIN}} --invariant=invariants --max-steps=30
 
   db:up:
     desc: PostgreSQL を起動し、接続を受け付けるまで待つ
