@@ -177,3 +177,26 @@ pub async fn find_user(pool: &PgPool, token: &str) -> Result<Option<(String, boo
         .fetch_optional(pool)
         .await
 }
+
+/// 利用者を登録し、発行したトークンを返す。同じ ID がすでにいれば何もせず `None` を返す。
+/// 上書きすると既存の利用者のトークンが入れ替わり、登録した人がその利用者になりすませる
+pub async fn insert_user(
+    pool: &PgPool,
+    id: &str,
+    admin: bool,
+) -> Result<Option<String>, sqlx::Error> {
+    // gen_random_uuid は暗号論的な乱数から作られる。2 つつなげて 244 ビットにする
+    sqlx::query_scalar(
+        "WITH issued AS (
+             SELECT replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '') AS token
+         )
+         INSERT INTO users (id, token_hash, admin)
+         SELECT $1, sha256(convert_to(token, 'UTF8')), $2 FROM issued
+         ON CONFLICT (id) DO NOTHING
+         RETURNING (SELECT token FROM issued)",
+    )
+    .bind(id)
+    .bind(admin)
+    .fetch_optional(pool)
+    .await
+}
