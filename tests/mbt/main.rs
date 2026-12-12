@@ -21,6 +21,7 @@ impl From<Status> for spec::Status {
 impl From<&Reservation> for spec::Reservation {
     fn from(reservation: &Reservation) -> Self {
         Self {
+            owner: reservation.owner.clone(),
             quantity: reservation.quantity,
             status: spec::Status::from(reservation.status),
         }
@@ -50,9 +51,9 @@ impl Driver for InventoryDriver {
         switch!(step {
             init => self.inventory = Inventory::new(),
             doRestock(quantity) => {let _ = self.inventory.restock(quantity); },
-            doReserve(quantity) => {let _ = self.inventory.reserve(quantity); },
-            doConfirm(id) => {let _ = self.inventory.confirm(id); },
-            doCancel(id) => {let _ = self.inventory.cancel(id); },
+            doReserve(user: String, quantity) => {let _ = self.inventory.reserve(&user, quantity); },
+            doConfirm(user: String, id) => {let _ = self.inventory.confirm(&user, id); },
+            doCancel(user: String, id) => {let _ = self.inventory.cancel(&user, id); },
         })
     }
 }

@@ -5,18 +5,57 @@ use axum::{
 };
 use http_body_util::BodyExt;
 use serde_json::Value;
+use sqlx::PgPool;
+use stock_reservation_api::http;
 use tower::ServiceExt;
 
+pub const ADMIN: &str = "admin-token";
+pub const ALICE: &str = "alice-token";
+pub const BOB: &str = "bob-token";
+
+/// 利用者を登録したアプリを作る。トークンは平文では保存せず、SHA-256 だけを持つ
+pub async fn app(pool: PgPool) -> Router {
+    sqlx::query(
+        "INSERT INTO users (id, token_hash, admin) VALUES
+         ('admin', sha256(convert_to($1, 'UTF8')), true),
+         ('alice', sha256(convert_to($2, 'UTF8')), false),
+         ('bob', sha256(convert_to($3, 'UTF8')), false)",
+    )
+    .bind(ADMIN)
+    .bind(ALICE)
+    .bind(BOB)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    http::router(pool)
+}
+
+/// 管理者として送る。入荷も取り置きもできるので、認証が主題でないテストはこれを使う
 pub async fn send(
     app: &Router,
     method: &str,
     uri: &str,
     body: Option<Value>,
 ) -> (StatusCode, Value) {
-    let request = Request::builder()
+    send_as(app, Some(ADMIN), method, uri, body).await
+}
+
+pub async fn send_as(
+    app: &Router,
+    token: Option<&str>,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let mut request = Request::builder()
         .method(method)
         .uri(uri)
-        .header("content-type", "application/json")
+        .header("content-type", "application/json");
+    if let Some(token) = token {
+        request = request.header("authorization", format!("Bearer {token}"));
+    }
+    let request = request
         .body(match body {
             Some(body) => Body::from(body.to_string()),
             None => Body::empty(),

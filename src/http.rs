@@ -4,7 +4,7 @@ use axum::{
         FromRequest, FromRequestParts, Path, State,
         rejection::{JsonRejection, PathRejection},
     },
-    http::StatusCode,
+    http::{StatusCode, header, request::Parts},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -54,6 +54,8 @@ impl IntoResponse for InventoryError {
 enum ApiError {
     Inventory(InventoryError),
     Database(sqlx::Error),
+    Unauthorized,
+    Forbidden,
 }
 
 impl From<InventoryError> for ApiError {
@@ -72,6 +74,17 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         match self {
             Self::Inventory(error) => error.into_response(),
+            Self::Unauthorized => (
+                StatusCode::UNAUTHORIZED,
+                [(header::WWW_AUTHENTICATE, "Bearer")],
+                Json(json!({ "error": "missing or invalid token" })),
+            )
+                .into_response(),
+            Self::Forbidden => (
+                StatusCode::FORBIDDEN,
+                Json(json!({ "error": "only admins can do this" })),
+            )
+                .into_response(),
             // 接続先や SQL が漏れないよう、詳細はログにだけ出す
             Self::Database(error) => {
                 tracing::error!(%error, "database error");
@@ -82,6 +95,30 @@ impl IntoResponse for ApiError {
                     .into_response()
             }
         }
+    }
+}
+
+/// `Authorization: Bearer <token>` で識別した利用者。ハンドラの引数に置くと、トークンがなければ 401 で止まる
+struct User {
+    id: String,
+    admin: bool,
+}
+
+impl FromRequestParts<PgPool> for User {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, pool: &PgPool) -> Result<Self, ApiError> {
+        let token = parts
+            .headers
+            .get(header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.strip_prefix("Bearer "))
+            .ok_or(ApiError::Unauthorized)?;
+        let (id, admin) = db::find_user(pool, token)
+            .await?
+            .ok_or(ApiError::Unauthorized)?;
+
+        Ok(Self { id, admin })
     }
 }
 
@@ -129,7 +166,10 @@ struct InventoryResponse {
     available: u64,
 }
 
-async fn get_inventory(State(pool): State<PgPool>) -> Result<Json<InventoryResponse>, ApiError> {
+async fn get_inventory(
+    _user: User,
+    State(pool): State<PgPool>,
+) -> Result<Json<InventoryResponse>, ApiError> {
     let mut tx = pool.begin().await?;
     let inventory = db::load(&mut tx).await?;
 
@@ -145,9 +185,14 @@ struct RestockRequest {
 }
 
 async fn restock(
+    user: User,
     State(pool): State<PgPool>,
     JsonBody(request): JsonBody<RestockRequest>,
 ) -> Result<StatusCode, ApiError> {
+    if !user.admin {
+        return Err(ApiError::Forbidden);
+    }
+
     let mut tx = pool.begin().await?;
     let mut inventory = db::load(&mut tx).await?;
 
@@ -170,13 +215,14 @@ struct ReserveResponse {
 }
 
 async fn reserve(
+    user: User,
     State(pool): State<PgPool>,
     JsonBody(request): JsonBody<ReserveRequest>,
 ) -> Result<(StatusCode, Json<ReserveResponse>), ApiError> {
     let mut tx = pool.begin().await?;
     let mut inventory = db::load(&mut tx).await?;
 
-    let id = inventory.reserve(request.quantity)?;
+    let id = inventory.reserve(&user.id, request.quantity)?;
 
     db::save_stock(&mut tx, &inventory).await?;
     db::save_reservation(&mut tx, &inventory, id).await?;
@@ -211,16 +257,14 @@ impl From<Status> for ReservationStatus {
 }
 
 async fn get_reservation(
+    user: User,
     State(pool): State<PgPool>,
     PathParam(id): PathParam<u64>,
 ) -> Result<Json<ReservationResponse>, ApiError> {
     let mut tx = pool.begin().await?;
     let inventory = db::load(&mut tx).await?;
 
-    let reservation = inventory
-        .reservations()
-        .get(&id)
-        .ok_or(InventoryError::NotFound { id })?;
+    let reservation = inventory.reservation(&user.id, id)?;
 
     Ok(Json(ReservationResponse {
         id,
@@ -230,13 +274,14 @@ async fn get_reservation(
 }
 
 async fn confirm(
+    user: User,
     State(pool): State<PgPool>,
     PathParam(id): PathParam<u64>,
 ) -> Result<StatusCode, ApiError> {
     let mut tx = pool.begin().await?;
     let mut inventory = db::load(&mut tx).await?;
 
-    inventory.confirm(id)?;
+    inventory.confirm(&user.id, id)?;
 
     db::save_stock(&mut tx, &inventory).await?;
     db::save_reservation(&mut tx, &inventory, id).await?;
@@ -246,13 +291,14 @@ async fn confirm(
 }
 
 async fn cancel(
+    user: User,
     State(pool): State<PgPool>,
     PathParam(id): PathParam<u64>,
 ) -> Result<StatusCode, ApiError> {
     let mut tx = pool.begin().await?;
     let mut inventory = db::load(&mut tx).await?;
 
-    inventory.cancel(id)?;
+    inventory.cancel(&user.id, id)?;
 
     db::save_stock(&mut tx, &inventory).await?;
     db::save_reservation(&mut tx, &inventory, id).await?;

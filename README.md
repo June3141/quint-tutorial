@@ -35,6 +35,27 @@ task test     # Rust のテストを実行 (MBT は内部で quint を呼ぶ)
 cargo run     # localhost:3000 で API サーバーを起動 (.env は読まないので DATABASE_URL を export しておく)
 ```
 
+## 利用者の登録
+
+`/health` 以外の API は `Authorization: Bearer <トークン>` が必要です。
+入荷は管理者だけができ、取り置きは作った本人だけが照会・確定・取り消しできます。
+利用者は DB に直接登録します。
+トークンは平文では保存せず、SHA-256 だけを持ちます。
+
+```bash
+docker compose exec postgres psql -U postgres -d stock_reservation -c \
+  "INSERT INTO users (id, token_hash, admin) VALUES
+     ('admin', sha256(convert_to('admin-secret', 'UTF8')), true),
+     ('alice', sha256(convert_to('alice-secret', 'UTF8')), false)"
+
+curl -X POST localhost:3000/inventory/restock -H 'Authorization: Bearer admin-secret' \
+  -H 'Content-Type: application/json' -d '{"quantity": 3}'
+curl -X POST localhost:3000/reservations -H 'Authorization: Bearer alice-secret' \
+  -H 'Content-Type: application/json' -d '{"quantity": 1}'
+```
+
+`.env` で `POSTGRES_USER` や `POSTGRES_DB` を変えた場合は、`-U` と `-d` もそろえます。
+
 ## ライセンス
 
 [MIT](LICENSE)

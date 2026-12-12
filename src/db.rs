@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use sqlx::PgConnection;
+use sqlx::{PgConnection, PgPool};
 
 use crate::domain::inventory::{Inventory, Reservation, Status};
 
@@ -17,14 +17,14 @@ pub async fn load(conn: &mut PgConnection) -> Result<Inventory, sqlx::Error> {
             .fetch_one(&mut *conn)
             .await?;
 
-    let rows: Vec<(i64, i64, String)> =
-        sqlx::query_as("SELECT id, quantity, status FROM reservations")
+    let rows: Vec<(i64, String, i64, String)> =
+        sqlx::query_as("SELECT id, owner, quantity, status FROM reservations")
             .fetch_all(&mut *conn)
             .await?;
 
     let reservations = rows
         .into_iter()
-        .map(|(id, quantity, status)| {
+        .map(|(id, owner, quantity, status)| {
             let status = match status.as_str() {
                 "reserved" => Status::Reserved,
                 "confirmed" => Status::Confirmed,
@@ -38,6 +38,7 @@ pub async fn load(conn: &mut PgConnection) -> Result<Inventory, sqlx::Error> {
             Ok((
                 id as u64,
                 Reservation {
+                    owner,
                     quantity: quantity as u64,
                     status,
                 },
@@ -74,13 +75,22 @@ pub async fn save_reservation(
     };
 
     sqlx::query(
-        "INSERT INTO reservations (id, quantity, status) VALUES ($1, $2, $3)
+        "INSERT INTO reservations (id, owner, quantity, status) VALUES ($1, $2, $3, $4)
          ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status",
     )
     .bind(id as i64)
+    .bind(&reservation.owner)
     .bind(reservation.quantity as i64)
     .bind(status)
     .execute(conn)
     .await?;
     Ok(())
+}
+
+/// トークンから利用者 ID と管理者かどうかを引く。DB にはトークンの SHA-256 しかないので、照合も DB 側でハッシュして行う
+pub async fn find_user(pool: &PgPool, token: &str) -> Result<Option<(String, bool)>, sqlx::Error> {
+    sqlx::query_as("SELECT id, admin FROM users WHERE token_hash = sha256(convert_to($1, 'UTF8'))")
+        .bind(token)
+        .fetch_optional(pool)
+        .await
 }
