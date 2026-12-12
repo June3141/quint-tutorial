@@ -11,7 +11,8 @@ pub const MAX_STOCK: u64 = i64::MAX as u64;
 
 #[derive(Debug)]
 pub struct Inventory {
-    stock: u64,
+    // 入荷に成功した商品だけがキーを持つ。キーのない商品の在庫は 0。spec の stock と同じ形にして MBT で比べる
+    stock: BTreeMap<String, u64>,
     reservations: BTreeMap<u64, Reservation>,
     next_id: u64,
 }
@@ -19,14 +20,18 @@ pub struct Inventory {
 impl Inventory {
     pub fn new() -> Self {
         Self {
-            stock: 0,
+            stock: BTreeMap::new(),
             reservations: BTreeMap::new(),
             next_id: 0,
         }
     }
 
     /// 保存済みの状態から組み立てる。不変条件は検査せず、保存前にドメインを通った値であることに頼る
-    pub fn restore(stock: u64, reservations: BTreeMap<u64, Reservation>, next_id: u64) -> Self {
+    pub fn restore(
+        stock: BTreeMap<String, u64>,
+        reservations: BTreeMap<u64, Reservation>,
+        next_id: u64,
+    ) -> Self {
         Self {
             stock,
             reservations,
@@ -34,8 +39,12 @@ impl Inventory {
         }
     }
 
-    pub fn stock(&self) -> u64 {
-        self.stock
+    pub fn stock(&self) -> &BTreeMap<String, u64> {
+        &self.stock
+    }
+
+    pub fn stock_of(&self, product: &str) -> u64 {
+        self.stock.get(product).copied().unwrap_or(0)
     }
 
     pub fn next_id(&self) -> u64 {
@@ -46,39 +55,47 @@ impl Inventory {
         &self.reservations
     }
 
-    pub fn available(&self) -> u64 {
+    pub fn available(&self, product: &str) -> u64 {
         let reserved: u64 = self
             .reservations
             .values()
-            .filter(|reservation| reservation.status == Status::Reserved)
+            .filter(|reservation| {
+                reservation.product == product && reservation.status == Status::Reserved
+            })
             .map(|reservation| reservation.quantity)
             .sum();
 
-        self.stock - reserved
+        self.stock_of(product) - reserved
     }
 
-    pub fn restock(&mut self, quantity: u64) -> Result<(), InventoryError> {
+    pub fn restock(&mut self, product: &str, quantity: u64) -> Result<(), InventoryError> {
         if quantity == 0 {
             return Err(InventoryError::InvalidQuantity);
         }
 
-        self.stock = self
-            .stock
+        let stock = self.stock_of(product);
+        let restocked = stock
             .checked_add(quantity)
             .filter(|&stock| stock <= MAX_STOCK)
             .ok_or(InventoryError::StockLimitExceeded {
-                stock: self.stock,
+                stock,
                 requested: quantity,
             })?;
+        self.stock.insert(product.to_owned(), restocked);
         Ok(())
     }
 
-    pub fn reserve(&mut self, user: &str, quantity: u64) -> Result<u64, InventoryError> {
+    pub fn reserve(
+        &mut self,
+        user: &str,
+        product: &str,
+        quantity: u64,
+    ) -> Result<u64, InventoryError> {
         if quantity == 0 {
             return Err(InventoryError::InvalidQuantity);
         }
 
-        let available = self.available();
+        let available = self.available(product);
         let id = self.next_id;
 
         if quantity > available {
@@ -92,6 +109,7 @@ impl Inventory {
             id,
             Reservation {
                 owner: user.to_owned(),
+                product: product.to_owned(),
                 quantity,
                 status: Status::Reserved,
             },
@@ -128,7 +146,12 @@ impl Inventory {
 
         reservation.status = Status::Confirmed;
         let quantity = reservation.quantity;
-        self.stock -= quantity;
+        let product = reservation.product.clone();
+        // 取り置きは販売可能数の範囲でしか作れないので、取り置いた商品は必ず在庫のキーを持つ
+        *self
+            .stock
+            .get_mut(&product)
+            .expect("reserved product has stock") -= quantity;
 
         Ok(())
     }

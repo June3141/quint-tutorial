@@ -22,8 +22,8 @@ async fn health() -> &'static str {
 pub fn router(pool: PgPool) -> Router {
     Router::new()
         .route("/health", get(health))
-        .route("/inventory", get(get_inventory))
-        .route("/inventory/restock", post(restock))
+        .route("/products/{product}", get(get_product))
+        .route("/products/{product}/restock", post(restock))
         .route("/reservations", post(reserve))
         .route("/reservations/{id}", get(get_reservation))
         .route("/reservations/{id}/confirm", post(confirm))
@@ -165,21 +165,23 @@ impl IntoResponse for RejectionBody {
 }
 
 #[derive(Serialize)]
-struct InventoryResponse {
+struct ProductResponse {
     stock: u64,
     available: u64,
 }
 
-async fn get_inventory(
+// 入荷したことのない商品も 404 にせず、在庫 0 として返す。spec が在庫のない商品を在庫 0 と扱うのに合わせる
+async fn get_product(
     _user: User,
     State(pool): State<PgPool>,
-) -> Result<Json<InventoryResponse>, ApiError> {
+    PathParam(product): PathParam<String>,
+) -> Result<Json<ProductResponse>, ApiError> {
     let mut tx = pool.begin().await?;
     let inventory = db::load(&mut tx).await?;
 
-    Ok(Json(InventoryResponse {
-        stock: inventory.stock(),
-        available: inventory.available(),
+    Ok(Json(ProductResponse {
+        stock: inventory.stock_of(&product),
+        available: inventory.available(&product),
     }))
 }
 
@@ -191,6 +193,7 @@ struct RestockRequest {
 async fn restock(
     user: User,
     State(pool): State<PgPool>,
+    PathParam(product): PathParam<String>,
     JsonBody(request): JsonBody<RestockRequest>,
 ) -> Result<StatusCode, ApiError> {
     if !user.admin {
@@ -200,9 +203,9 @@ async fn restock(
     let mut tx = pool.begin().await?;
     let mut inventory = db::load(&mut tx).await?;
 
-    inventory.restock(request.quantity)?;
+    inventory.restock(&product, request.quantity)?;
 
-    db::save_stock(&mut tx, &inventory).await?;
+    db::save_stock(&mut tx, &inventory, &product).await?;
     tx.commit().await?;
 
     Ok(StatusCode::NO_CONTENT)
@@ -210,6 +213,7 @@ async fn restock(
 
 #[derive(Deserialize)]
 struct ReserveRequest {
+    product: String,
     quantity: u64,
 }
 
@@ -226,9 +230,9 @@ async fn reserve(
     let mut tx = pool.begin().await?;
     let mut inventory = db::load(&mut tx).await?;
 
-    let id = inventory.reserve(&user.id, request.quantity)?;
+    let id = inventory.reserve(&user.id, &request.product, request.quantity)?;
 
-    db::save_stock(&mut tx, &inventory).await?;
+    db::save_next_id(&mut tx, &inventory).await?;
     db::insert_reservation(&mut tx, &inventory, id).await?;
     tx.commit().await?;
 
@@ -238,6 +242,7 @@ async fn reserve(
 #[derive(Serialize)]
 struct ReservationResponse {
     id: u64,
+    product: String,
     quantity: u64,
     status: ReservationStatus,
 }
@@ -272,6 +277,7 @@ async fn get_reservation(
 
     Ok(Json(ReservationResponse {
         id,
+        product: reservation.product.clone(),
         quantity: reservation.quantity,
         status: reservation.status.into(),
     }))
@@ -287,7 +293,8 @@ async fn confirm(
 
     inventory.confirm(&user.id, id)?;
 
-    db::save_stock(&mut tx, &inventory).await?;
+    let product = &inventory.reservations()[&id].product;
+    db::save_stock(&mut tx, &inventory, product).await?;
     db::update_reservation_status(&mut tx, &inventory, id).await?;
     tx.commit().await?;
 
@@ -304,7 +311,6 @@ async fn cancel(
 
     inventory.cancel(&user.id, id)?;
 
-    db::save_stock(&mut tx, &inventory).await?;
     db::update_reservation_status(&mut tx, &inventory, id).await?;
     tx.commit().await?;
 
