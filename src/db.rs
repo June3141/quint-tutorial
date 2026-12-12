@@ -9,6 +9,11 @@ use crate::domain::inventory::{Inventory, Reservation, Status};
 
 /// 在庫の行を FOR UPDATE でロックしてから全体を読む。トランザクションの中で呼ぶこと。
 /// 行ロックが書き込みどうしを直列化するので、読んで書き戻す間に他の更新が割り込まない。
+///
+/// 読み取りだけの API もこれを使う。ロックを取らずに読むと、在庫数と取り置きを別々の時点で読み、
+/// その間にコミットされた確定の分だけ販売可能数がずれる。
+/// 取り置きは在庫の行をロックした後に読むこと。分離レベルは PostgreSQL 既定の READ COMMITTED を前提とし、
+/// ロックを待った後の文は、直前にロックを持っていたトランザクションのコミットまで見える。
 // shortcut: 取り置きを毎回すべて読むので、件数に比例して遅くなる。取り置きが数万件を超えたら、
 // 販売可能数を集計クエリで求め、対象の取り置き 1 行だけを読む形に変える
 pub async fn load(conn: &mut PgConnection) -> Result<Inventory, sqlx::Error> {
@@ -62,28 +67,43 @@ pub async fn save_stock(conn: &mut PgConnection, inventory: &Inventory) -> Resul
     Ok(())
 }
 
-pub async fn save_reservation(
+fn status_text(status: Status) -> &'static str {
+    match status {
+        Status::Reserved => "reserved",
+        Status::Confirmed => "confirmed",
+        Status::Cancelled => "cancelled",
+    }
+}
+
+/// 新しい取り置きを保存する。ID が使用済みなら主キーの重複で失敗させ、既存の取り置きを上書きしない
+pub async fn insert_reservation(
     conn: &mut PgConnection,
     inventory: &Inventory,
     id: u64,
 ) -> Result<(), sqlx::Error> {
     let reservation = &inventory.reservations()[&id];
-    let status = match reservation.status {
-        Status::Reserved => "reserved",
-        Status::Confirmed => "confirmed",
-        Status::Cancelled => "cancelled",
-    };
+    sqlx::query("INSERT INTO reservations (id, owner, quantity, status) VALUES ($1, $2, $3, $4)")
+        .bind(id as i64)
+        .bind(&reservation.owner)
+        .bind(reservation.quantity as i64)
+        .bind(status_text(reservation.status))
+        .execute(conn)
+        .await?;
+    Ok(())
+}
 
-    sqlx::query(
-        "INSERT INTO reservations (id, owner, quantity, status) VALUES ($1, $2, $3, $4)
-         ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status",
-    )
-    .bind(id as i64)
-    .bind(&reservation.owner)
-    .bind(reservation.quantity as i64)
-    .bind(status)
-    .execute(conn)
-    .await?;
+/// 確定・取り消しで変わるのは状態だけなので、持ち主と数量は書き換えない
+pub async fn update_reservation_status(
+    conn: &mut PgConnection,
+    inventory: &Inventory,
+    id: u64,
+) -> Result<(), sqlx::Error> {
+    let reservation = &inventory.reservations()[&id];
+    sqlx::query("UPDATE reservations SET status = $1 WHERE id = $2")
+        .bind(status_text(reservation.status))
+        .bind(id as i64)
+        .execute(conn)
+        .await?;
     Ok(())
 }
 

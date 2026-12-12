@@ -225,7 +225,7 @@ async fn reserve(
     let id = inventory.reserve(&user.id, request.quantity)?;
 
     db::save_stock(&mut tx, &inventory).await?;
-    db::save_reservation(&mut tx, &inventory, id).await?;
+    db::insert_reservation(&mut tx, &inventory, id).await?;
     tx.commit().await?;
 
     Ok((StatusCode::CREATED, Json(ReserveResponse { id })))
@@ -284,7 +284,7 @@ async fn confirm(
     inventory.confirm(&user.id, id)?;
 
     db::save_stock(&mut tx, &inventory).await?;
-    db::save_reservation(&mut tx, &inventory, id).await?;
+    db::update_reservation_status(&mut tx, &inventory, id).await?;
     tx.commit().await?;
 
     Ok(StatusCode::NO_CONTENT)
@@ -301,7 +301,7 @@ async fn cancel(
     inventory.cancel(&user.id, id)?;
 
     db::save_stock(&mut tx, &inventory).await?;
-    db::save_reservation(&mut tx, &inventory, id).await?;
+    db::update_reservation_status(&mut tx, &inventory, id).await?;
     tx.commit().await?;
 
     Ok(StatusCode::NO_CONTENT)
