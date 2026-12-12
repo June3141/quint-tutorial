@@ -297,7 +297,7 @@ async fn database_failure_returns_json_error(pool: PgPool) {
     }
 }
 
-// spec/concurrency.qnt で示した「最後の 1 個の争奪」を、実装に同時リクエストで確かめる。
+// spec/concurrent_operations.qnt の lastItemOversoldTest で示した「最後の 1 個の争奪」を、実装に同時リクエストで確かめる。
 // 取り置きの読み書きの間に割り込まれると、複数のリクエストが成功して売り越す
 #[sqlx::test]
 async fn concurrent_reserves_for_last_item_succeed_only_once(pool: PgPool) {

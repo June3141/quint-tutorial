@@ -8,8 +8,6 @@ vars:
   # 検査用ファイルが本体を import するので、型検査も検査用ファイルを渡せば本体まで見る
   SPEC: spec/inventory_test.qnt
   MAIN: inventoryTest
-  CONCURRENCY_SPEC: spec/concurrency_test.qnt
-  CONCURRENCY_MAIN: concurrencyTest
   OPERATIONS_SPEC: spec/concurrent_operations_test.qnt
   OPERATIONS_MAIN: concurrentOperationsTest
   OPERATIONS_NO_LOCK: concurrentOperationsNoLock
@@ -26,7 +24,6 @@ tasks:
     desc: Quint spec を型チェックする
     cmds:
       - quint typecheck {{.SPEC}}
-      - quint typecheck {{.CONCURRENCY_SPEC}}
       - quint typecheck {{.OPERATIONS_SPEC}}
 
   quint:test:
@@ -50,7 +47,6 @@ tasks:
           - rejectedAsAvailableShortage
           - rejectedAsStockLimitExceeded
         cmd: quint run {{.SPEC}} --main={{.MAIN}} --observation={{.ITEM}}
-      - quint run {{.CONCURRENCY_SPEC}} --main={{.CONCURRENCY_MAIN}} --invariant=noOversell
       # 入荷はいつでも始められて実行が終わらないので、探索の長さを固定する。
       # 宣言した invariant は --invariant なしでも検査される
       - quint run {{.OPERATIONS_SPEC}} --main={{.OPERATIONS_MAIN}} --max-steps=30
