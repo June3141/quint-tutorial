@@ -9,6 +9,7 @@
 | パス | 中身 |
 |---|---|
 | `spec/inventory.qnt` | 仕様、不変条件、ストーリーごとのテスト |
+| `spec/concurrency.qnt` | 2 人が最後の 1 個を同時に取り置くモデル。ロックで売り越しを防げることを確かめる |
 | `src/domain/` | 在庫取り置きのドメインロジック |
 | `src/http.rs` | axum による HTTP API |
 | `src/db.rs` | PostgreSQL への読み書き |

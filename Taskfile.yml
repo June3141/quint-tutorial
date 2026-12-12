@@ -7,6 +7,8 @@ vars:
   SPEC: spec/inventory.qnt
   # invariant・探索用の step・テストは検査用モジュールにあるので、本体ではなくこちらを指定する
   MAIN: inventoryTest
+  CONCURRENCY_SPEC: spec/concurrency.qnt
+  CONCURRENCY_MAIN: concurrencyTest
 
 tasks:
   quint:
@@ -20,6 +22,7 @@ tasks:
     desc: Quint spec を型チェックする
     cmds:
       - quint typecheck {{.SPEC}}
+      - quint typecheck {{.CONCURRENCY_SPEC}}
 
   quint:test:
     desc: 名前が Test で終わる run を実行する
@@ -30,6 +33,7 @@ tasks:
     desc: ランダムな操作列で invariant が破れないか探索する
     cmds:
       - quint run {{.SPEC}} --main={{.MAIN}} --invariant=invariants
+      - quint run {{.CONCURRENCY_SPEC}} --main={{.CONCURRENCY_MAIN}} --invariant=noOversell
 
   db:up:
     desc: PostgreSQL を起動し、接続を受け付けるまで待つ
