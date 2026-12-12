@@ -11,6 +11,7 @@
 | `spec/inventory.qnt` | 在庫取り置きの仕様 |
 | `spec/inventory_test.qnt` | 不変条件、ランダム探索の手順、ストーリーごとのテスト。MBT もこのファイルを使う |
 | `spec/concurrent_operations.qnt` | 入荷・取り置き・確定・取り消しが同時に走るモデル。ロックで更新の消失・売り越し・二重出荷を防げることを確かめる |
+| `spec/lock_order.qnt` | 複数の商品をまとめて取り置くときに、商品のロックを取る順番のモデル。名前の順に取ればデッドロックしないことを確かめる |
 | `src/domain/` | 在庫取り置きのドメインロジック |
 | `src/http.rs` | axum による HTTP API |
 | `src/db.rs` | PostgreSQL への読み書き |
