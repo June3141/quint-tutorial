@@ -4,12 +4,13 @@ version: '3'
 dotenv: ['.env']
 
 vars:
-  SPEC: spec/inventory.qnt
-  # invariant・探索用の step・テストは検査用モジュールにあるので、本体ではなくこちらを指定する
+  # invariant・探索用の step・テストは *_test.qnt の検査用モジュールにある。
+  # 検査用ファイルが本体を import するので、型検査も検査用ファイルを渡せば本体まで見る
+  SPEC: spec/inventory_test.qnt
   MAIN: inventoryTest
-  CONCURRENCY_SPEC: spec/concurrency.qnt
+  CONCURRENCY_SPEC: spec/concurrency_test.qnt
   CONCURRENCY_MAIN: concurrencyTest
-  OPERATIONS_SPEC: spec/concurrent_operations.qnt
+  OPERATIONS_SPEC: spec/concurrent_operations_test.qnt
   OPERATIONS_MAIN: concurrentOperationsTest
   OPERATIONS_NO_LOCK: concurrentOperationsNoLock
 
