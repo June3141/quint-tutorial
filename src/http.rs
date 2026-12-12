@@ -25,6 +25,7 @@ pub fn router(pool: PgPool) -> Router {
         .route("/products/{product}", get(get_product))
         .route("/products/{product}/restock", post(restock))
         .route("/reservations", post(reserve))
+        .route("/reservations/batch", post(reserve_batch))
         .route("/reservations/{id}", get(get_reservation))
         .route("/reservations/{id}/confirm", post(confirm))
         .route("/reservations/{id}/cancel", post(cancel))
@@ -229,14 +230,64 @@ async fn reserve(
     JsonBody(request): JsonBody<ReserveRequest>,
 ) -> Result<(StatusCode, Json<ReserveResponse>), ApiError> {
     let mut tx = pool.begin().await?;
-    let mut inventory = db::load_for_reserve(&mut tx, &request.product).await?;
-
-    let id = inventory.reserve(&user.id, &request.product, request.quantity)?;
-
-    db::insert_reservation(&mut tx, &inventory, id).await?;
+    let id = reserve_in(&mut tx, &user.id, &request).await?;
     tx.commit().await?;
 
     Ok((StatusCode::CREATED, Json(ReserveResponse { id })))
+}
+
+async fn reserve_in(
+    conn: &mut sqlx::PgConnection,
+    user: &str,
+    request: &ReserveRequest,
+) -> Result<u64, ApiError> {
+    let mut inventory = db::load_for_reserve(conn, &request.product).await?;
+    let id = inventory.reserve(user, &request.product, request.quantity)?;
+    db::insert_reservation(conn, &inventory, id).await?;
+    Ok(id)
+}
+
+#[derive(Deserialize)]
+struct BatchReserveRequest {
+    items: Vec<ReserveRequest>,
+}
+
+#[derive(Serialize)]
+struct BatchReserveResponse {
+    ids: Vec<u64>,
+}
+
+/// 1 つのトランザクションで順に取り置く。どれかが拒否されたら、コミットせずに全部取り消す
+async fn reserve_batch(
+    user: User,
+    State(pool): State<PgPool>,
+    JsonBody(request): JsonBody<BatchReserveRequest>,
+) -> Result<(StatusCode, Json<BatchReserveResponse>), ApiError> {
+    if request.items.is_empty() {
+        return Err(InventoryError::InvalidQuantity.into());
+    }
+
+    let mut tx = pool.begin().await?;
+    // spec/lock_order.qnt のとおり、商品の名前の順に先にロックを取る。
+    // 書かれた順に取ると、逆の順番で書いたリクエストと互いのロックを待ってデッドロックする
+    let mut products: Vec<&str> = request
+        .items
+        .iter()
+        .map(|item| item.product.as_str())
+        .collect();
+    products.sort_unstable();
+    products.dedup();
+    for product in products {
+        db::load(&mut tx, product).await?;
+    }
+
+    let mut ids = Vec::with_capacity(request.items.len());
+    for item in &request.items {
+        ids.push(reserve_in(&mut tx, &user.id, item).await?);
+    }
+    tx.commit().await?;
+
+    Ok((StatusCode::CREATED, Json(BatchReserveResponse { ids })))
 }
 
 #[derive(Serialize)]
