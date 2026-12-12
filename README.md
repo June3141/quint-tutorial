@@ -57,6 +57,10 @@ curl -X POST localhost:3000/products/apple/restock -H 'Authorization: Bearer adm
 curl -X POST localhost:3000/reservations -H 'Authorization: Bearer alice-secret' \
   -H 'Content-Type: application/json' -d '{"product": "apple", "quantity": 1}'
 curl localhost:3000/products/apple -H 'Authorization: Bearer alice-secret'
+# 複数の商品をまとめて取り置く。全部成功するか、全部取り消すかのどちらか
+curl -X POST localhost:3000/reservations/batch -H 'Authorization: Bearer alice-secret' \
+  -H 'Content-Type: application/json' \
+  -d '{"items": [{"product": "apple", "quantity": 1}, {"product": "banana", "quantity": 2}]}'
 ```
 
 `.env` で `POSTGRES_USER` や `POSTGRES_DB` を変えた場合は、`-U` と `-d` もそろえます。
