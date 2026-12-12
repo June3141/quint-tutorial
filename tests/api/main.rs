@@ -353,3 +353,52 @@ async fn database_failure_returns_json_error(pool: PgPool) {
         assert!(response["error"].is_string(), "{method} {uri}: {response}");
     }
 }
+
+// spec/concurrency.qnt で示した「最後の 1 個の争奪」を、実装に同時リクエストで確かめる。
+// 取り置きの読み書きの間に割り込まれると、複数のリクエストが成功して売り越す
+#[sqlx::test]
+async fn concurrent_reserves_for_last_item_succeed_only_once(pool: PgPool) {
+    // 接続を先に開いておく。開いていないと、最初のリクエストが新しい接続を待つ他を
+    // 追い越して終わってしまい、読み書きの間に割り込みが起きない
+    let mut warm = tokio::task::JoinSet::new();
+    for _ in 0..5 {
+        let pool = pool.clone();
+        warm.spawn(async move { pool.acquire().await.unwrap() });
+    }
+    drop(warm.join_all().await);
+    let app = http::router(pool);
+    send(
+        &app,
+        "POST",
+        "/inventory/restock",
+        Some(json!({"quantity": 1})),
+    )
+    .await;
+
+    let mut requests = tokio::task::JoinSet::new();
+    for _ in 0..10 {
+        let app = app.clone();
+        requests.spawn(async move {
+            send(&app, "POST", "/reservations", Some(json!({"quantity": 1}))).await
+        });
+    }
+    let statuses: Vec<StatusCode> = requests
+        .join_all()
+        .await
+        .into_iter()
+        .map(|(status, _)| status)
+        .collect();
+
+    let created = statuses
+        .iter()
+        .filter(|s| **s == StatusCode::CREATED)
+        .count();
+    let conflicts = statuses
+        .iter()
+        .filter(|s| **s == StatusCode::CONFLICT)
+        .count();
+    assert_eq!((created, conflicts), (1, 9), "statuses: {statuses:?}");
+
+    let (_, body) = send(&app, "GET", "/inventory", None).await;
+    assert_eq!(body, json!({"stock": 1, "available": 0}));
+}
