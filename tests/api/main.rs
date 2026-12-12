@@ -4,6 +4,7 @@ use axum::http::StatusCode;
 use serde_json::json;
 use sqlx::PgPool;
 use stock_reservation_api::domain::inventory::MAX_STOCK;
+use stock_reservation_api::http::MAX_BATCH_ITEMS;
 
 use client::{ALICE, BOB, PRODUCT, app, reserve, reserve_as, restock, send, send_as, warm_up};
 
@@ -1008,4 +1009,32 @@ async fn opposite_order_batches_do_not_deadlock(pool: PgPool) {
     for (status, body) in requests.join_all().await {
         assert_eq!(status, StatusCode::CREATED, "{body}");
     }
+}
+
+// 1 回で取り置ける商品の数には上限がある。上限がないと、1 つのリクエストが多数の行のロックを長く持ち続けられる
+#[sqlx::test]
+async fn too_large_batch_is_bad_request(pool: PgPool) {
+    let app = app(pool).await;
+    restock(&app, MAX_BATCH_ITEMS as u64 + 1).await;
+
+    let items =
+        |n: usize| json!({ "items": vec![json!({ "product": "apple", "quantity": 1 }); n] });
+    let (status, response) = send(
+        &app,
+        "POST",
+        "/reservations/batch",
+        Some(items(MAX_BATCH_ITEMS + 1)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{response}");
+    assert_eq!(response["code"], "TooManyItems");
+
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/reservations/batch",
+        Some(items(MAX_BATCH_ITEMS)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
 }
