@@ -555,3 +555,57 @@ async fn reserve_with_used_id_fails_without_overwriting(pool: PgPool) {
     let (status, _) = send_as(&app, Some(BOB), "GET", "/reservations/0", None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+// 同じ取り置きへの確定と取り消しは、どちらか片方だけが成功する。
+// 取り消しが在庫の行をロックせずに状態を書くと、確定で減った在庫のまま取り置きが取り消しになり、出荷していない在庫が消える
+#[sqlx::test]
+async fn concurrent_confirm_and_cancel_of_same_reservation_apply_only_one(pool: PgPool) {
+    // 割り込みは読み書きの狭い隙間でしか起きないので、回数を増やして起きやすくする
+    const PAIRS: u64 = 20;
+    warm_up(&pool).await;
+    let app = app(pool).await;
+    restock(&app, PAIRS).await;
+    for _ in 0..PAIRS {
+        reserve(&app, 1).await;
+    }
+
+    let mut requests = tokio::task::JoinSet::new();
+    for id in 0..PAIRS {
+        for action in ["confirm", "cancel"] {
+            let app = app.clone();
+            requests.spawn(async move {
+                let (status, body) =
+                    send(&app, "POST", &format!("/reservations/{id}/{action}"), None).await;
+                (id, action, status, body)
+            });
+        }
+    }
+    let mut confirmed = 0;
+    let mut succeeded = std::collections::BTreeMap::new();
+    for (id, action, status, body) in requests.join_all().await {
+        match status {
+            StatusCode::NO_CONTENT => {
+                assert_eq!(succeeded.insert(id, action), None, "both applied to {id}");
+                if action == "confirm" {
+                    confirmed += 1;
+                }
+            }
+            StatusCode::CONFLICT => {}
+            _ => panic!("{action} {id}: {status} {body}"),
+        }
+    }
+
+    for (id, action) in &succeeded {
+        let (_, body) = send(&app, "GET", &format!("/reservations/{id}"), None).await;
+        let expected = if *action == "confirm" {
+            "confirmed"
+        } else {
+            "cancelled"
+        };
+        assert_eq!(body["status"], expected, "reservation {id}");
+    }
+    assert_eq!(succeeded.len() as u64, PAIRS);
+    let (_, body) = send(&app, "GET", "/inventory", None).await;
+    let stock = PAIRS - confirmed;
+    assert_eq!(body, json!({"stock": stock, "available": stock}));
+}
