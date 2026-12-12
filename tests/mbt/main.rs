@@ -58,7 +58,7 @@ impl Driver for InventoryDriver {
     }
 }
 
-#[quint_run(spec = "spec/inventory.qnt", main = "inventoryTest")]
+#[quint_run(spec = "spec/inventory_test.qnt", main = "inventoryTest")]
 fn simulation() -> impl Driver {
     InventoryDriver::default()
 }

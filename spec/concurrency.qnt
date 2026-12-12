@@ -67,9 +67,3 @@ module concurrency {
         }
     }
 }
-
-module concurrencyTest {
-    import concurrency.*
-
-    val noOversell = available >= 0
-}

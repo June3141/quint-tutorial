@@ -8,9 +8,12 @@
 
 | パス | 中身 |
 |---|---|
-| `spec/inventory.qnt` | 仕様、不変条件、ストーリーごとのテスト |
+| `spec/inventory.qnt` | 在庫取り置きの仕様 |
+| `spec/inventory_test.qnt` | 不変条件、ランダム探索の手順、ストーリーごとのテスト。MBT もこのファイルを使う |
 | `spec/concurrency.qnt` | 2 人が最後の 1 個を同時に取り置くモデル。ロックで売り越しを防げることを確かめる |
-| `spec/concurrent_operations.qnt` | 入荷・取り置き・確定・取り消しが同時に走るモデル。ロックで更新の消失と売り越しを防げることを確かめる |
+| `spec/concurrent_operations.qnt` | 入荷・取り置き・確定・取り消しが同時に走るモデル。ロックで更新の消失・売り越し・二重出荷を防げることを確かめる |
+
+各 spec の検査用モジュールは、同じ名前に `_test` を付けたファイルにあります。
 | `src/domain/` | 在庫取り置きのドメインロジック |
 | `src/http.rs` | axum による HTTP API |
 | `src/db.rs` | PostgreSQL への読み書き |
