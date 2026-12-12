@@ -12,6 +12,7 @@ pub enum Status {
 
 #[derive(Deserialize, Debug, PartialEq, Eq)]
 pub struct Reservation {
+    pub owner: String,
     pub quantity: u64,
     pub status: Status,
 }

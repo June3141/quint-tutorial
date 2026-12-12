@@ -1,6 +1,7 @@
 module inventory {
     type Status = Reserved | Confirmed | Cancelled
     type Reservation = {
+        owner: str,
         quantity: int,
         status: Status
     }
@@ -42,7 +43,11 @@ module inventory {
         }
     }
 
-    action reserve(quantity: int): bool = all {
+    // 他人の取り置きは存在しないものとして扱う。持ち主以外に、ID の存在も状態も教えない
+    def visibleTo(user: str, id: int): bool =
+        reservations.keys().contains(id) and reservations.get(id).owner == user
+
+    action reserve(user: str, quantity: int): bool = all {
         quantity > 0,
         stock' = stock,
         restocked' = restocked,
@@ -50,6 +55,7 @@ module inventory {
         if (available >= quantity) all {
             reservations' = reservations.put(
                 nextId, {
+                    owner: user,
                     quantity: quantity,
                     status: Reserved
                 }
@@ -61,12 +67,12 @@ module inventory {
         }
     }
 
-    action confirm(id: int): bool = all {
+    action confirm(user: str, id: int): bool = all {
         reservations.keys().contains(id),
         nextId' = nextId,
         restocked' = restocked,
 
-        if (reservations.get(id).status == Reserved) all {
+        if (visibleTo(user, id) and reservations.get(id).status == Reserved) all {
             reservations' = reservations.setBy(
                 id, reservation => {
                     ...reservation,
@@ -80,15 +86,13 @@ module inventory {
         }
     }
 
-    action cancel(id: int): bool = all {
+    action cancel(user: str, id: int): bool = all {
         reservations.keys().contains(id),
         stock' = stock,
         nextId' = nextId,
         restocked' = restocked,
 
-        if (
-            reservations.keys().contains(id) and reservations.get(id).status == Reserved
-        ) all {
+        if (visibleTo(user, id) and reservations.get(id).status == Reserved) all {
             reservations' = reservations.setBy(
                 id, reservation => {
                     ...reservation,
@@ -103,6 +107,8 @@ module inventory {
 
 module inventoryTest {
     import inventory.*
+
+    pure val USERS = Set("alice", "bob")
 
     def statusOf(id: int): Status = reservations.get(id).status
 
@@ -126,18 +132,22 @@ module inventoryTest {
     }
 
     action doReserve = {
+        nondet user = USERS.oneOf()
         nondet quantity = 1.to(3).oneOf()
-        reserve(quantity)
+        reserve(user, quantity)
     }
 
+    // 持ち主以外の操作も選ばれるよう、user は id と独立に選ぶ
     action doConfirm = {
+        nondet user = USERS.oneOf()
         nondet id = reservations.keys().oneOf()
-        confirm(id)
+        confirm(user, id)
     }
 
     action doCancel = {
+        nondet user = USERS.oneOf()
         nondet id = reservations.keys().oneOf()
-        cancel(id)
+        cancel(user, id)
     }
 
     action step = any {
@@ -153,13 +163,13 @@ module inventoryTest {
 
         init
             .then(restock(n))
-            .then(reserve(m))
+            .then(reserve("alice", m))
             .expect(
                 stock == n
                 and available == n - m
                 and nextId == 1
             )
-            .then(confirm(0))
+            .then(confirm("alice", 0))
             .expect(
                 stock == n - m
                 and available == n - m
@@ -174,13 +184,13 @@ module inventoryTest {
 
         init
             .then(restock(n))
-            .then(reserve(m))
+            .then(reserve("alice", m))
             .expect(
                 stock == n
                 and available == n - m
                 and nextId == 1
             )
-            .then(cancel(0))
+            .then(cancel("alice", 0))
             .expect(
                 stock == n
                 and available == n
@@ -195,7 +205,7 @@ module inventoryTest {
 
         init
             .then(restock(n))
-            .then(reserve(m))
+            .then(reserve("alice", m))
             .expect(
                 stock == n
                 and available == n
@@ -223,22 +233,22 @@ module inventoryTest {
 
         init
             .then(restock(n))
-            .then(reserve(m))
-            .then(confirm(0))
+            .then(reserve("alice", m))
+            .then(confirm("alice", 0))
             .expect(
                 stock == n - m
                 and available == n - m
                 and nextId == 1
                 and statusOf(0) == Confirmed
             )
-            .then(cancel(0))
+            .then(cancel("alice", 0))
             .expect(
                 stock == n - m
                 and available == n - m
                 and nextId == 1
                 and statusOf(0) == Confirmed
             )
-            .then(confirm(0))
+            .then(confirm("alice", 0))
             .expect(
                 stock == n - m
                 and available == n - m
@@ -253,27 +263,53 @@ module inventoryTest {
 
         init
             .then(restock(n))
-            .then(reserve(m))
-            .then(cancel(0))
+            .then(reserve("alice", m))
+            .then(cancel("alice", 0))
             .expect(
                 stock == n
                 and available == n
                 and nextId == 1
                 and statusOf(0) == Cancelled
             )
-            .then(confirm(0))
+            .then(confirm("alice", 0))
             .expect(
                 stock == n
                 and available == n
                 and nextId == 1
                 and statusOf(0) == Cancelled
             )
-            .then(cancel(0))
+            .then(cancel("alice", 0))
             .expect(
                 stock == n
                 and available == n
                 and nextId == 1
                 and statusOf(0) == Cancelled
+            )
+    }
+
+    run othersCannotTouchReservationTest = {
+        nondet n = 1.to(10).oneOf()
+        nondet m = 1.to(n).oneOf()
+
+        init
+            .then(restock(n))
+            .then(reserve("alice", m))
+            .then(confirm("bob", 0))
+            .expect(
+                stock == n
+                and available == n - m
+                and statusOf(0) == Reserved
+            )
+            .then(cancel("bob", 0))
+            .expect(
+                stock == n
+                and available == n - m
+                and statusOf(0) == Reserved
+            )
+            .then(confirm("alice", 0))
+            .expect(
+                stock == n - m
+                and statusOf(0) == Confirmed
             )
     }
 }
