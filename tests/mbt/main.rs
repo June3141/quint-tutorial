@@ -1,11 +1,26 @@
 mod spec;
 
 use quint_connect::{Driver, Result, State, Step, quint_run, switch};
-use stock_reservation_api::domain::inventory::{Inventory, Reservation, Status};
+use stock_reservation_api::domain::inventory::{Inventory, InventoryError, Reservation, Status};
 
 #[derive(Default)]
 struct InventoryDriver {
     inventory: Inventory,
+    // 直前の操作の結果。戻り値を捨てると、状態を変えない拒否どうし (NotFound と NotReserved など) を区別できない
+    outcome: spec::Outcome,
+}
+
+impl InventoryDriver {
+    fn record<T>(&mut self, result: std::result::Result<T, InventoryError>) {
+        self.outcome = match result {
+            Ok(_) => spec::Outcome::Ok,
+            Err(InventoryError::InvalidQuantity) => spec::Outcome::InvalidQuantity,
+            Err(InventoryError::NotFound { .. }) => spec::Outcome::NotFound,
+            Err(InventoryError::NotReserved { .. }) => spec::Outcome::NotReserved,
+            Err(InventoryError::AvailableShortage { .. }) => spec::Outcome::AvailableShortage,
+            Err(InventoryError::StockLimitExceeded { .. }) => spec::Outcome::StockLimitExceeded,
+        };
+    }
 }
 
 impl From<Status> for spec::Status {
@@ -40,6 +55,7 @@ impl State<InventoryDriver> for spec::Inventory {
                 .iter()
                 .map(|(&id, reservation)| (id, spec::Reservation::from(reservation)))
                 .collect(),
+            outcome: driver.outcome.clone(),
         })
     }
 }
@@ -49,11 +65,23 @@ impl Driver for InventoryDriver {
 
     fn step(&mut self, step: &Step) -> Result {
         switch!(step {
-            init => self.inventory = Inventory::new(),
-            doRestock(quantity) => {let _ = self.inventory.restock(quantity); },
-            doReserve(user: String, quantity) => {let _ = self.inventory.reserve(&user, quantity); },
-            doConfirm(user: String, id) => {let _ = self.inventory.confirm(&user, id); },
-            doCancel(user: String, id) => {let _ = self.inventory.cancel(&user, id); },
+            init => *self = Self::default(),
+            doRestock(quantity) => {
+                let result = self.inventory.restock(quantity);
+                self.record(result);
+            },
+            doReserve(user: String, quantity) => {
+                let result = self.inventory.reserve(&user, quantity);
+                self.record(result);
+            },
+            doConfirm(user: String, id) => {
+                let result = self.inventory.confirm(&user, id);
+                self.record(result);
+            },
+            doCancel(user: String, id) => {
+                let result = self.inventory.cancel(&user, id);
+                self.record(result);
+            },
         })
     }
 }
