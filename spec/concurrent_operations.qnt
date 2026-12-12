@@ -2,9 +2,13 @@
 // 実装は各操作で在庫を読み、ドメインで計算した在庫数をそのまま書き戻す。
 // 読んでから書くまでに他の操作が割り込むと、先に書かれた更新を上書きして失う
 module concurrentOperations {
+    // ロックなしの版も検査用モジュールとして残し、「ロックがないと壊れる」ことも CI で確かめる。
+    // ロックなしでも壊れないモデルになったら、ロックありの検査は何も示していないことになる
+    const USE_LOCK: bool
+
     type Op = Restock | Reserve | Confirm | Cancel
 
-    // 購入者ごとの取り置き。実装では取り置きは行ごとに保存されるので、在庫数のように上書きで失われることはない
+    // 購入者ごとの取り置き。実装では取り置きは行ごとに保存されるので、ロックがあれば在庫数のように上書きで失われることはない
     type Reservation = None | Reserved | Confirmed | Cancelled | Rejected
 
     type Snapshot = { stock: int, available: int }
@@ -15,7 +19,10 @@ module concurrentOperations {
 
     pure val ADMIN = "admin"
     pure val BUYERS = Set("X", "Y")
-    pure val CLIENTS = BUYERS.union(Set(ADMIN))
+    // X は 2 つの操作を同時に走らせられる。同じ取り置きへの確定が重なる場合を探索に含めるため
+    pure val SESSIONS = Set(ADMIN, "X1", "X2", "Y")
+
+    pure def buyerOf(s: str): str = if (s == "X1" or s == "X2") "X" else s
 
     var stock: int
     var reservations: str -> Reservation
@@ -38,10 +45,10 @@ module concurrentOperations {
         | Idle => { stock: 0, available: 0 }
     }
 
-    // その利用者が今始められる操作
-    def canStart(c: str, op: Op): bool =
-        if (c == ADMIN) op == Restock
-        else match reservations.get(c) {
+    // その操作が今始められるか。始めた時点の取り置きの状態だけで決まり、書くときには確かめ直さない
+    def canStart(s: str, op: Op): bool =
+        if (s == ADMIN) op == Restock
+        else match reservations.get(buyerOf(s)) {
             | None => op == Reserve
             | Reserved => op == Confirm or op == Cancel
             | _ => false
@@ -50,30 +57,31 @@ module concurrentOperations {
     action init = all {
         stock' = 1,
         reservations' = BUYERS.mapBy(b => None),
-        sessions' = CLIENTS.mapBy(c => Idle),
+        sessions' = SESSIONS.mapBy(s => Idle),
         lock' = Free,
         restocked' = 1,
         shipped' = 0,
     }
 
-    action begin(c: str, op: Op): bool = all {
-        sessions.get(c) == Idle,
-        canStart(c, op),
-        lock == Free,
-        sessions' = sessions.set(c, Running({ op: op, seen: { stock: stock, available: available } })),
+    action begin(s: str, op: Op): bool = all {
+        sessions.get(s) == Idle,
+        canStart(s, op),
+        not(USE_LOCK) or lock == Free,
+        sessions' = sessions.set(s, Running({ op: op, seen: { stock: stock, available: available } })),
         stock' = stock,
         reservations' = reservations,
-        lock' = HeldBy(c),
+        lock' = if (USE_LOCK) HeldBy(s) else lock,
         restocked' = restocked,
         shipped' = shipped,
     }
 
-    action commit(c: str): bool = all {
-        sessions.get(c) != Idle,
-        sessions' = sessions.set(c, Idle),
+    action commit(s: str): bool = all {
+        sessions.get(s) != Idle,
+        sessions' = sessions.set(s, Idle),
         lock' = Free,
-        val op = opOf(sessions.get(c))
-        val seen = seenOf(sessions.get(c))
+        val op = opOf(sessions.get(s))
+        val seen = seenOf(sessions.get(s))
+        val b = buyerOf(s)
         if (op == Restock) all {
             stock' = seen.stock + 1,
             reservations' = reservations,
@@ -81,34 +89,98 @@ module concurrentOperations {
             shipped' = shipped,
         } else if (op == Reserve) all {
             stock' = stock,
-            reservations' = reservations.set(c, if (seen.available >= 1) Reserved else Rejected),
+            reservations' = reservations.set(b, if (seen.available >= 1) Reserved else Rejected),
             restocked' = restocked,
             shipped' = shipped,
         } else if (op == Confirm) all {
             stock' = seen.stock - 1,
-            reservations' = reservations.set(c, Confirmed),
+            reservations' = reservations.set(b, Confirmed),
             restocked' = restocked,
             shipped' = shipped + 1,
         } else all {
             stock' = stock,
-            reservations' = reservations.set(c, Cancelled),
+            reservations' = reservations.set(b, Cancelled),
             restocked' = restocked,
             shipped' = shipped,
         },
     }
 
     action step = {
-        nondet c = CLIENTS.oneOf()
+        nondet s = SESSIONS.oneOf()
         nondet op = Set(Restock, Reserve, Confirm, Cancel).oneOf()
-        any { begin(c, op), commit(c) }
+        any { begin(s, op), commit(s) }
     }
-}
-
-module concurrentOperationsTest {
-    import concurrentOperations.*
 
     // 入荷した数は、在庫に残っているか出荷されたかのどちらか
     val noLostUpdate = restocked == stock + shipped
     val noOversell = available >= 0
-    val invariants = noLostUpdate and noOversell
+    // 1 件の取り置きは 1 回しか出荷しない
+    val noDoubleShip = shipped == BUYERS.filter(b => reservations.get(b) == Confirmed).size()
+    // ロックの目的そのもの。実行中の操作が読んだ在庫は、書くまで古くならない
+    val snapshotFresh = SESSIONS.forall(s => match sessions.get(s) {
+        | Idle => true
+        | Running(r) => r.seen.stock == stock
+    })
+}
+
+module concurrentOperationsTest {
+    import concurrentOperations(USE_LOCK = true).*
+
+    invariant lockPreventsLostUpdate = noLostUpdate
+    invariant lockPreventsOversell = noOversell
+    invariant lockPreventsDoubleShip = noDoubleShip
+    invariant lockKeepsSnapshotFresh = snapshotFresh
+
+    // 探索が確定まで届いていることを確かめる。届かなければ、上の invariant は何も検査していない
+    observation someoneConfirmed = BUYERS.exists(b => reservations.get(b) == Confirmed)
+
+    run secondBeginWaitsForLockTest =
+        init
+            .then(begin("X1", Reserve))
+            .then(begin("Y", Reserve).fail())
+
+    run lastItemGoesToFirstBuyerTest =
+        init
+            .then(begin("X1", Reserve))
+            .then(commit("X1"))
+            .then(begin("Y", Reserve))
+            .then(commit("Y"))
+            .expect(reservations.get("X") == Reserved and reservations.get("Y") == Rejected)
+}
+
+module concurrentOperationsNoLock {
+    import concurrentOperations(USE_LOCK = false).*
+
+    // ロックがなければ、それぞれの壊れ方に探索が届くはず
+    observation lostUpdate = not(noLostUpdate)
+    observation oversold = not(noOversell)
+    observation doubleShipped = not(noDoubleShip)
+
+    run lastItemOversoldTest =
+        init
+            .then(begin("X1", Reserve))
+            .then(begin("Y", Reserve))
+            .then(commit("X1"))
+            .then(commit("Y"))
+            .expect(available == -1)
+
+    run restockLostByConfirmTest =
+        init
+            .then(begin("X1", Reserve))
+            .then(commit("X1"))
+            .then(begin("X1", Confirm))
+            .then(begin(ADMIN, Restock))
+            .then(commit(ADMIN))
+            .then(commit("X1"))
+            .expect(stock == 0 and restocked == 2 and shipped == 1)
+
+    run confirmTwiceShipsTwiceTest =
+        init
+            .then(begin("X1", Reserve))
+            .then(commit("X1"))
+            .then(begin("X1", Confirm))
+            .then(begin("X2", Confirm))
+            .then(commit("X1"))
+            .then(commit("X2"))
+            .expect(shipped == 2 and stock == 0)
 }

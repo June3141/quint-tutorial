@@ -11,6 +11,7 @@ vars:
   CONCURRENCY_MAIN: concurrencyTest
   OPERATIONS_SPEC: spec/concurrent_operations.qnt
   OPERATIONS_MAIN: concurrentOperationsTest
+  OPERATIONS_NO_LOCK: concurrentOperationsNoLock
 
 tasks:
   quint:
@@ -31,13 +32,23 @@ tasks:
     desc: 名前が Test で終わる run を実行する
     cmds:
       - quint test {{.SPEC}} --main={{.MAIN}}
+      - quint test {{.OPERATIONS_SPEC}} --main={{.OPERATIONS_MAIN}}
+      - quint test {{.OPERATIONS_SPEC}} --main={{.OPERATIONS_NO_LOCK}}
 
   quint:run:
     desc: ランダムな操作列で invariant が破れないか探索する
     cmds:
-      - quint run {{.SPEC}} --main={{.MAIN}} --invariant=invariants
+      - quint run {{.SPEC}} --main={{.MAIN}}
+      - for: [reachedStockLimit, someoneConfirmed, someoneCancelled]
+        cmd: quint run {{.SPEC}} --main={{.MAIN}} --observation={{.ITEM}}
       - quint run {{.CONCURRENCY_SPEC}} --main={{.CONCURRENCY_MAIN}} --invariant=noOversell
-      - quint run {{.OPERATIONS_SPEC}} --main={{.OPERATIONS_MAIN}} --invariant=invariants --max-steps=30
+      # 入荷はいつでも始められて実行が終わらないので、探索の長さを固定する。
+      # 宣言した invariant は --invariant なしでも検査される
+      - quint run {{.OPERATIONS_SPEC}} --main={{.OPERATIONS_MAIN}} --max-steps=30
+      # observation は届かないと失敗する。--observation を付けると届いた時点で探索が止まるので、invariant の検査とは別に回す
+      - quint run {{.OPERATIONS_SPEC}} --main={{.OPERATIONS_MAIN}} --max-steps=30 --observation=someoneConfirmed
+      - for: [lostUpdate, oversold, doubleShipped]
+        cmd: quint run {{.OPERATIONS_SPEC}} --main={{.OPERATIONS_NO_LOCK}} --max-steps=30 --observation={{.ITEM}}
 
   db:up:
     desc: PostgreSQL を起動し、接続を受け付けるまで待つ
