@@ -11,6 +11,14 @@ module inventoryTest {
             0, (acc, id) => acc + reservations.get(id).quantity
         )
 
+    // 取り置きを 1 件だけ作るテストで、在庫と、その取り置き (id 0) の状態をまとめて確かめる
+    def onlyReservationIs(expectedStock: int, expectedAvailable: int, expectedStatus: Status): bool = and {
+        stock == expectedStock,
+        available == expectedAvailable,
+        nextId == 1,
+        statusOf(0) == expectedStatus,
+    }
+
     invariant inv1 = stock >= 0
     invariant inv2 = available >= 0
     invariant inv3 = restocked == stock + shipped
@@ -60,18 +68,9 @@ module inventoryTest {
         init
             .then(restock(n))
             .then(reserve("alice", m))
-            .expect(
-                stock == n
-                and available == n - m
-                and nextId == 1
-            )
+            .expect(onlyReservationIs(n, n - m, Reserved))
             .then(confirm("alice", 0))
-            .expect(
-                stock == n - m
-                and available == n - m
-                and nextId == 1
-                and statusOf(0) == Confirmed
-            )
+            .expect(onlyReservationIs(n - m, n - m, Confirmed))
     }
 
     run cancelRestoresAvailableTest = {
@@ -81,18 +80,9 @@ module inventoryTest {
         init
             .then(restock(n))
             .then(reserve("alice", m))
-            .expect(
-                stock == n
-                and available == n - m
-                and nextId == 1
-            )
+            .expect(onlyReservationIs(n, n - m, Reserved))
             .then(cancel("alice", 0))
-            .expect(
-                stock == n
-                and available == n
-                and nextId == 1
-                and statusOf(0) == Cancelled
-            )
+            .expect(onlyReservationIs(n, n, Cancelled))
     }
 
     run reserveOverAvailableIsRejectedTest = {
@@ -150,26 +140,11 @@ module inventoryTest {
             .then(restock(n))
             .then(reserve("alice", m))
             .then(confirm("alice", 0))
-            .expect(
-                stock == n - m
-                and available == n - m
-                and nextId == 1
-                and statusOf(0) == Confirmed
-            )
+            .expect(onlyReservationIs(n - m, n - m, Confirmed))
             .then(cancel("alice", 0))
-            .expect(
-                stock == n - m
-                and available == n - m
-                and nextId == 1
-                and statusOf(0) == Confirmed
-            )
+            .expect(onlyReservationIs(n - m, n - m, Confirmed))
             .then(confirm("alice", 0))
-            .expect(
-                stock == n - m
-                and available == n - m
-                and nextId == 1
-                and statusOf(0) == Confirmed
-            )
+            .expect(onlyReservationIs(n - m, n - m, Confirmed))
     }
 
     run cancelledCannotChangeTest = {
@@ -180,26 +155,11 @@ module inventoryTest {
             .then(restock(n))
             .then(reserve("alice", m))
             .then(cancel("alice", 0))
-            .expect(
-                stock == n
-                and available == n
-                and nextId == 1
-                and statusOf(0) == Cancelled
-            )
+            .expect(onlyReservationIs(n, n, Cancelled))
             .then(confirm("alice", 0))
-            .expect(
-                stock == n
-                and available == n
-                and nextId == 1
-                and statusOf(0) == Cancelled
-            )
+            .expect(onlyReservationIs(n, n, Cancelled))
             .then(cancel("alice", 0))
-            .expect(
-                stock == n
-                and available == n
-                and nextId == 1
-                and statusOf(0) == Cancelled
-            )
+            .expect(onlyReservationIs(n, n, Cancelled))
     }
 
     run othersCannotTouchReservationTest = {
@@ -210,21 +170,10 @@ module inventoryTest {
             .then(restock(n))
             .then(reserve("alice", m))
             .then(confirm("bob", 0))
-            .expect(
-                stock == n
-                and available == n - m
-                and statusOf(0) == Reserved
-            )
+            .expect(onlyReservationIs(n, n - m, Reserved))
             .then(cancel("bob", 0))
-            .expect(
-                stock == n
-                and available == n - m
-                and statusOf(0) == Reserved
-            )
+            .expect(onlyReservationIs(n, n - m, Reserved))
             .then(confirm("alice", 0))
-            .expect(
-                stock == n - m
-                and statusOf(0) == Confirmed
-            )
+            .expect(onlyReservationIs(n - m, n - m, Confirmed))
     }
 }
