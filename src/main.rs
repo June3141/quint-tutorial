@@ -3,10 +3,17 @@ use std::time::Duration;
 use sqlx::postgres::PgPoolOptions;
 use stock_reservation_api::http;
 use tower_http::trace::TraceLayer;
+use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
 async fn main() {
-    tracing_subscriber::fmt::init();
+    // TraceLayer はリクエストを DEBUG で記録するので、既定で tower_http だけ DEBUG まで出す。RUST_LOG があればそちらを使う
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| EnvFilter::new("info,tower_http=debug")),
+        )
+        .init();
 
     let Ok(database_url) = std::env::var("DATABASE_URL") else {
         eprintln!("DATABASE_URL is not set (see .env.sample)");
