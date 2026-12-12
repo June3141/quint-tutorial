@@ -856,3 +856,36 @@ async fn concurrent_reserves_on_different_products_get_distinct_ids(pool: PgPool
     }
     assert_eq!(ids.len() as u64, 2 * PER_PRODUCT);
 }
+
+// まだ行のない商品には、ロックする行がない。初めての入荷が重なっても、どちらの入荷も失わない
+#[sqlx::test]
+async fn concurrent_first_restocks_of_new_product_keep_every_update(pool: PgPool) {
+    // 割り込みは読み書きの狭い隙間でしか起きないので、回数を増やして起きやすくする
+    const PRODUCTS: u64 = 10;
+    warm_up(&pool).await;
+    let app = app(pool).await;
+
+    let mut requests = tokio::task::JoinSet::new();
+    for product in 0..PRODUCTS {
+        for _ in 0..2 {
+            let app = app.clone();
+            requests.spawn(async move {
+                send(
+                    &app,
+                    "POST",
+                    &format!("/products/new-{product}/restock"),
+                    Some(json!({ "quantity": 1 })),
+                )
+                .await
+            });
+        }
+    }
+    for (status, body) in requests.join_all().await {
+        assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    }
+
+    for product in 0..PRODUCTS {
+        let (_, body) = send(&app, "GET", &format!("/products/new-{product}"), None).await;
+        assert_eq!(body, json!({"stock": 2, "available": 2}), "new-{product}");
+    }
+}
