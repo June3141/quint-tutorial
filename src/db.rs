@@ -7,32 +7,60 @@ use crate::domain::inventory::{Inventory, Reservation, Status};
 // u64 と BIGINT の変換は `as` で済ませる。ドメインが在庫を i64::MAX 以下に抑え、
 // 変換で負の値になっても CHECK 制約が書き込みを拒むので、壊れた値は保存されない。
 
-/// inventory の行を FOR UPDATE でロックしてから全体を読む。トランザクションの中で呼ぶこと。
-/// 行ロックが書き込みどうしを直列化するので、読んで書き戻す間に他の更新が割り込まない。
+/// 商品の行を FOR NO KEY UPDATE でロックしてから、その商品の在庫と取り置きを読む。トランザクションの中で呼ぶこと。
+/// 行ロックが同じ商品への書き込みどうしを直列化するので、読んで書き戻す間に他の更新が割り込まない。
+/// 別の商品への操作はロックを取り合わず、並行に走る。
 ///
 /// 読み取りだけの API もこれを使う。ロックを取らずに読むと、在庫数と取り置きを別々の時点で読み、
 /// その間にコミットされた確定の分だけ販売可能数がずれる。
-/// 商品と取り置きは inventory の行をロックした後に読むこと。分離レベルは PostgreSQL 既定の READ COMMITTED を前提とし、
+/// 取り置きは商品の行をロックした後に読むこと。分離レベルは PostgreSQL 既定の READ COMMITTED を前提とし、
 /// ロックを待った後の文は、直前にロックを持っていたトランザクションのコミットまで見える。
-// shortcut: 取り置きを毎回すべて読むので、件数に比例して遅くなる。取り置きが数万件を超えたら、
+///
+/// 入荷したことのない商品には行がなく、ロックも取れない。取り置きは販売可能数 0 で拒否されるので問題ないが、
+/// 入荷は先に `ensure_product` で行を作ってからこれを呼ぶこと。
+///
+/// FOR UPDATE ではなく FOR NO KEY UPDATE にする。FOR UPDATE は取り置きの外部キーの確認とも競合し、
+/// 別のトランザクションがこの商品を参照する取り置きを書くのまで待たせる。
+///
+/// 戻り値の次の取り置き ID は 0 で、取り置きを作らない操作用。取り置きには `load_for_reserve` を使う。
+// shortcut: 商品の取り置きを毎回すべて読むので、件数に比例して遅くなる。取り置きが数万件を超えたら、
 // 販売可能数を集計クエリで求め、対象の取り置き 1 行だけを読む形に変える
-pub async fn load(conn: &mut PgConnection) -> Result<Inventory, sqlx::Error> {
-    let (next_id,): (i64,) = sqlx::query_as("SELECT next_id FROM inventory FOR UPDATE")
+pub async fn load(conn: &mut PgConnection, product: &str) -> Result<Inventory, sqlx::Error> {
+    load_with_next_id(conn, product, 0).await
+}
+
+/// 取り置き用の `load`。次の ID をシーケンスから取る。取り置きが拒否されても ID は戻らないので、ID は飛ぶことがある
+pub async fn load_for_reserve(
+    conn: &mut PgConnection,
+    product: &str,
+) -> Result<Inventory, sqlx::Error> {
+    let (next_id,): (i64,) = sqlx::query_as("SELECT nextval('reservation_ids')")
         .fetch_one(&mut *conn)
         .await?;
+    load_with_next_id(conn, product, next_id as u64).await
+}
 
-    let products: Vec<(String, i64)> = sqlx::query_as("SELECT id, stock FROM products")
-        .fetch_all(&mut *conn)
-        .await?;
-    let stock = products
+async fn load_with_next_id(
+    conn: &mut PgConnection,
+    product: &str,
+    next_id: u64,
+) -> Result<Inventory, sqlx::Error> {
+    let stock: Option<(i64,)> =
+        sqlx::query_as("SELECT stock FROM products WHERE id = $1 FOR NO KEY UPDATE")
+            .bind(product)
+            .fetch_optional(&mut *conn)
+            .await?;
+    let stock = stock
+        .map(|(stock,)| (product.to_owned(), stock as u64))
         .into_iter()
-        .map(|(id, stock)| (id, stock as u64))
         .collect();
 
-    let rows: Vec<(i64, String, String, i64, String)> =
-        sqlx::query_as("SELECT id, owner, product, quantity, status FROM reservations")
-            .fetch_all(&mut *conn)
-            .await?;
+    let rows: Vec<(i64, String, String, i64, String)> = sqlx::query_as(
+        "SELECT id, owner, product, quantity, status FROM reservations WHERE product = $1",
+    )
+    .bind(product)
+    .fetch_all(&mut *conn)
+    .await?;
 
     let reservations = rows
         .into_iter()
@@ -59,7 +87,27 @@ pub async fn load(conn: &mut PgConnection) -> Result<Inventory, sqlx::Error> {
         })
         .collect::<Result<BTreeMap<_, _>, _>>()?;
 
-    Ok(Inventory::restore(stock, reservations, next_id as u64))
+    Ok(Inventory::restore(stock, reservations, next_id))
+}
+
+/// 入荷の前に商品の行を作り、`load` でロックできるようにする。
+/// 行がないまま初めての入荷が 2 つ重なると、どちらも在庫 0 を読んで書き、片方の入荷が消える。
+/// 入荷が拒否されたらトランザクションごと取り消すので、在庫 0 の行は残らない
+pub async fn ensure_product(conn: &mut PgConnection, product: &str) -> Result<(), sqlx::Error> {
+    sqlx::query("INSERT INTO products (id, stock) VALUES ($1, 0) ON CONFLICT (id) DO NOTHING")
+        .bind(product)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+/// 取り置きの商品を引く。取り置きの商品は変わらないので、ロックの前に読んでよい
+pub async fn product_of(conn: &mut PgConnection, id: u64) -> Result<Option<String>, sqlx::Error> {
+    let row: Option<(String,)> = sqlx::query_as("SELECT product FROM reservations WHERE id = $1")
+        .bind(id as i64)
+        .fetch_optional(conn)
+        .await?;
+    Ok(row.map(|(product,)| product))
 }
 
 /// 商品の在庫を書く。初めて入荷した商品はここで行ができる
@@ -76,17 +124,6 @@ pub async fn save_stock(
     .bind(inventory.stock_of(product) as i64)
     .execute(conn)
     .await?;
-    Ok(())
-}
-
-pub async fn save_next_id(
-    conn: &mut PgConnection,
-    inventory: &Inventory,
-) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE inventory SET next_id = $1")
-        .bind(inventory.next_id() as i64)
-        .execute(conn)
-        .await?;
     Ok(())
 }
 

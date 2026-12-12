@@ -177,7 +177,7 @@ async fn get_product(
     PathParam(product): PathParam<String>,
 ) -> Result<Json<ProductResponse>, ApiError> {
     let mut tx = pool.begin().await?;
-    let inventory = db::load(&mut tx).await?;
+    let inventory = db::load(&mut tx, &product).await?;
 
     Ok(Json(ProductResponse {
         stock: inventory.stock_of(&product),
@@ -201,7 +201,8 @@ async fn restock(
     }
 
     let mut tx = pool.begin().await?;
-    let mut inventory = db::load(&mut tx).await?;
+    db::ensure_product(&mut tx, &product).await?;
+    let mut inventory = db::load(&mut tx, &product).await?;
 
     inventory.restock(&product, request.quantity)?;
 
@@ -228,11 +229,10 @@ async fn reserve(
     JsonBody(request): JsonBody<ReserveRequest>,
 ) -> Result<(StatusCode, Json<ReserveResponse>), ApiError> {
     let mut tx = pool.begin().await?;
-    let mut inventory = db::load(&mut tx).await?;
+    let mut inventory = db::load_for_reserve(&mut tx, &request.product).await?;
 
     let id = inventory.reserve(&user.id, &request.product, request.quantity)?;
 
-    db::save_next_id(&mut tx, &inventory).await?;
     db::insert_reservation(&mut tx, &inventory, id).await?;
     tx.commit().await?;
 
@@ -271,7 +271,7 @@ async fn get_reservation(
     PathParam(id): PathParam<u64>,
 ) -> Result<Json<ReservationResponse>, ApiError> {
     let mut tx = pool.begin().await?;
-    let inventory = db::load(&mut tx).await?;
+    let inventory = load_reservation_product(&mut tx, id).await?;
 
     let reservation = inventory.reservation(&user.id, id)?;
 
@@ -289,7 +289,7 @@ async fn confirm(
     PathParam(id): PathParam<u64>,
 ) -> Result<StatusCode, ApiError> {
     let mut tx = pool.begin().await?;
-    let mut inventory = db::load(&mut tx).await?;
+    let mut inventory = load_reservation_product(&mut tx, id).await?;
 
     inventory.confirm(&user.id, id)?;
 
@@ -307,7 +307,7 @@ async fn cancel(
     PathParam(id): PathParam<u64>,
 ) -> Result<StatusCode, ApiError> {
     let mut tx = pool.begin().await?;
-    let mut inventory = db::load(&mut tx).await?;
+    let mut inventory = load_reservation_product(&mut tx, id).await?;
 
     inventory.cancel(&user.id, id)?;
 
@@ -315,4 +315,15 @@ async fn cancel(
     tx.commit().await?;
 
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// 取り置きの商品の行をロックして、その商品の在庫と取り置きを読む。取り置きがなければ、持ち主の確認と同じ NotFound を返す
+async fn load_reservation_product(
+    conn: &mut sqlx::PgConnection,
+    id: u64,
+) -> Result<crate::domain::inventory::Inventory, ApiError> {
+    let product = db::product_of(conn, id)
+        .await?
+        .ok_or(InventoryError::NotFound { id })?;
+    Ok(db::load(conn, &product).await?)
 }
