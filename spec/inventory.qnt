@@ -118,12 +118,15 @@ module inventoryTest {
             0, (acc, id) => acc + reservations.get(id).quantity
         )
 
-    val inv1 = stock >= 0
-    val inv2 = available >= 0
-    val inv3 = restocked == stock + shipped
-    val inv4 = stock <= MAX_STOCK
+    invariant inv1 = stock >= 0
+    invariant inv2 = available >= 0
+    invariant inv3 = restocked == stock + shipped
+    invariant inv4 = stock <= MAX_STOCK
 
-    val invariants = inv1 and inv2 and inv3 and inv4
+    // 探索と MBT が境界や終端状態に届いていることを確かめる。届かなければ、invariant はその状態を検査していない
+    observation reachedStockLimit = stock == MAX_STOCK
+    observation someoneConfirmed = reservations.keys().exists(id => statusOf(id) == Confirmed)
+    observation someoneCancelled = reservations.keys().exists(id => statusOf(id) == Cancelled)
 
     action doRestock = {
         // MAX_STOCK を混ぜないと上限での拒否がランダム探索と MBT に現れない

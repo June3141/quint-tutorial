@@ -38,7 +38,9 @@ tasks:
   quint:run:
     desc: ランダムな操作列で invariant が破れないか探索する
     cmds:
-      - quint run {{.SPEC}} --main={{.MAIN}} --invariant=invariants
+      - quint run {{.SPEC}} --main={{.MAIN}}
+      - for: [reachedStockLimit, someoneConfirmed, someoneCancelled]
+        cmd: quint run {{.SPEC}} --main={{.MAIN}} --observation={{.ITEM}}
       - quint run {{.CONCURRENCY_SPEC}} --main={{.CONCURRENCY_MAIN}} --invariant=noOversell
       # 入荷はいつでも始められて実行が終わらないので、探索の長さを固定する。
       # 宣言した invariant は --invariant なしでも検査される
