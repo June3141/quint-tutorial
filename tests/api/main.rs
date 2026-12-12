@@ -179,6 +179,39 @@ async fn reserve_over_available_is_conflict(pool: PgPool) {
     assert_eq!(after, before);
 }
 
+// 取り置きが 1 件もないと available == stock なので、在庫数と比べる誤りを区別できない。
+// 先に取り置いてから、在庫数以内だが販売可能数を超える数量を試す
+#[sqlx::test]
+async fn reserve_over_available_with_reservations_is_conflict(pool: PgPool) {
+    let app = app(pool).await;
+    send(
+        &app,
+        "POST",
+        "/inventory/restock",
+        Some(json!({ "quantity": 5 })),
+    )
+    .await;
+    send(
+        &app,
+        "POST",
+        "/reservations",
+        Some(json!({ "quantity": 3 })),
+    )
+    .await;
+
+    let (status, _) = send(
+        &app,
+        "POST",
+        "/reservations",
+        Some(json!({ "quantity": 3 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    let (_, body) = send(&app, "GET", "/inventory", None).await;
+    assert_eq!(body, json!({"stock": 5, "available": 2}));
+}
+
 #[sqlx::test]
 async fn confirmed_reservation_cannot_change(pool: PgPool) {
     let app = app(pool).await;
