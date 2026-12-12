@@ -59,10 +59,11 @@ module concurrentOperations {
     action begin(c: str, op: Op): bool = all {
         sessions.get(c) == Idle,
         canStart(c, op),
+        lock == Free,
         sessions' = sessions.set(c, Running({ op: op, seen: { stock: stock, available: available } })),
         stock' = stock,
         reservations' = reservations,
-        lock' = lock,
+        lock' = HeldBy(c),
         restocked' = restocked,
         shipped' = shipped,
     }
@@ -70,7 +71,7 @@ module concurrentOperations {
     action commit(c: str): bool = all {
         sessions.get(c) != Idle,
         sessions' = sessions.set(c, Idle),
-        lock' = lock,
+        lock' = Free,
         val op = opOf(sessions.get(c))
         val seen = seenOf(sessions.get(c))
         if (op == Restock) all {
