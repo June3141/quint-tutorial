@@ -1,8 +1,9 @@
 use axum::http::StatusCode;
 use serde_json::json;
 use sqlx::PgPool;
+use stock_reservation_api::domain::inventory::MAX_STOCK;
 
-use client::{ALICE, BOB, app, send, send_as, warm_up};
+use client::{ALICE, BOB, app, reserve, reserve_as, restock, send, send_as, warm_up};
 
 mod client;
 
@@ -33,13 +34,7 @@ async fn restock_increases_stock_and_available(pool: PgPool) {
 async fn reserve_returns_id_and_decreases_available(pool: PgPool) {
     let app = app(pool).await;
     let stock = 5;
-    send(
-        &app,
-        "POST",
-        "/inventory/restock",
-        Some(json!({ "quantity": stock })),
-    )
-    .await;
+    restock(&app, stock).await;
 
     let reserved = 2;
     let (status, body) = send(
@@ -60,20 +55,8 @@ async fn reserve_returns_id_and_decreases_available(pool: PgPool) {
 #[sqlx::test]
 async fn get_reservation_returns_quantity_and_status(pool: PgPool) {
     let app = app(pool).await;
-    send(
-        &app,
-        "POST",
-        "/inventory/restock",
-        Some(json!({ "quantity": 5 })),
-    )
-    .await;
-    send(
-        &app,
-        "POST",
-        "/reservations",
-        Some(json!({ "quantity": 2 })),
-    )
-    .await;
+    restock(&app, 5).await;
+    reserve(&app, 2).await;
 
     let (status, body) = send(&app, "GET", "/reservations/0", None).await;
     assert_eq!(status, StatusCode::OK);
@@ -84,21 +67,9 @@ async fn get_reservation_returns_quantity_and_status(pool: PgPool) {
 async fn confirm_reduces_stock(pool: PgPool) {
     let app = app(pool).await;
     let stock = 5;
-    send(
-        &app,
-        "POST",
-        "/inventory/restock",
-        Some(json!({ "quantity": stock })),
-    )
-    .await;
+    restock(&app, stock).await;
     let reserved = 2;
-    send(
-        &app,
-        "POST",
-        "/reservations",
-        Some(json!({ "quantity": reserved })),
-    )
-    .await;
+    reserve(&app, reserved).await;
 
     let (status, _) = send(&app, "POST", "/reservations/0/confirm", None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
@@ -122,21 +93,9 @@ async fn confirm_reduces_stock(pool: PgPool) {
 async fn cancel_restores_available(pool: PgPool) {
     let app = app(pool).await;
     let stock = 5;
-    send(
-        &app,
-        "POST",
-        "/inventory/restock",
-        Some(json!({ "quantity": stock })),
-    )
-    .await;
+    restock(&app, stock).await;
     let reserved = 2;
-    send(
-        &app,
-        "POST",
-        "/reservations",
-        Some(json!({ "quantity": reserved })),
-    )
-    .await;
+    reserve(&app, reserved).await;
 
     let (status, _) = send(&app, "POST", "/reservations/0/cancel", None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
@@ -157,13 +116,7 @@ async fn cancel_restores_available(pool: PgPool) {
 async fn reserve_over_available_is_conflict(pool: PgPool) {
     let app = app(pool).await;
     let stock = 5;
-    send(
-        &app,
-        "POST",
-        "/inventory/restock",
-        Some(json!({ "quantity": stock })),
-    )
-    .await;
+    restock(&app, stock).await;
     let (_, before) = send(&app, "GET", "/inventory", None).await;
 
     let (status, _) = send(
@@ -184,20 +137,8 @@ async fn reserve_over_available_is_conflict(pool: PgPool) {
 #[sqlx::test]
 async fn reserve_over_available_with_reservations_is_conflict(pool: PgPool) {
     let app = app(pool).await;
-    send(
-        &app,
-        "POST",
-        "/inventory/restock",
-        Some(json!({ "quantity": 5 })),
-    )
-    .await;
-    send(
-        &app,
-        "POST",
-        "/reservations",
-        Some(json!({ "quantity": 3 })),
-    )
-    .await;
+    restock(&app, 5).await;
+    reserve(&app, 3).await;
 
     let (status, _) = send(
         &app,
@@ -215,20 +156,8 @@ async fn reserve_over_available_with_reservations_is_conflict(pool: PgPool) {
 #[sqlx::test]
 async fn confirmed_reservation_cannot_change(pool: PgPool) {
     let app = app(pool).await;
-    send(
-        &app,
-        "POST",
-        "/inventory/restock",
-        Some(json!({ "quantity": 5 })),
-    )
-    .await;
-    send(
-        &app,
-        "POST",
-        "/reservations",
-        Some(json!({ "quantity": 2 })),
-    )
-    .await;
+    restock(&app, 5).await;
+    reserve(&app, 2).await;
     send(&app, "POST", "/reservations/0/confirm", None).await;
     let (_, inventory_before) = send(&app, "GET", "/inventory", None).await;
     let (_, reservation_before) = send(&app, "GET", "/reservations/0", None).await;
@@ -248,20 +177,8 @@ async fn confirmed_reservation_cannot_change(pool: PgPool) {
 #[sqlx::test]
 async fn cancelled_reservation_cannot_change(pool: PgPool) {
     let app = app(pool).await;
-    send(
-        &app,
-        "POST",
-        "/inventory/restock",
-        Some(json!({ "quantity": 5 })),
-    )
-    .await;
-    send(
-        &app,
-        "POST",
-        "/reservations",
-        Some(json!({ "quantity": 2 })),
-    )
-    .await;
+    restock(&app, 5).await;
+    reserve(&app, 2).await;
     send(&app, "POST", "/reservations/0/cancel", None).await;
     let (_, inventory_before) = send(&app, "GET", "/inventory", None).await;
     let (_, reservation_before) = send(&app, "GET", "/reservations/0", None).await;
@@ -329,13 +246,7 @@ async fn rejected_body_returns_json_error(pool: PgPool) {
 #[sqlx::test]
 async fn restock_over_stock_limit_is_conflict(pool: PgPool) {
     let app = app(pool).await;
-    send(
-        &app,
-        "POST",
-        "/inventory/restock",
-        Some(json!({ "quantity": i64::MAX })),
-    )
-    .await;
+    restock(&app, MAX_STOCK).await;
     let (_, before) = send(&app, "GET", "/inventory", None).await;
 
     let (status, _) = send(
@@ -392,13 +303,7 @@ async fn database_failure_returns_json_error(pool: PgPool) {
 async fn concurrent_reserves_for_last_item_succeed_only_once(pool: PgPool) {
     warm_up(&pool).await;
     let app = app(pool).await;
-    send(
-        &app,
-        "POST",
-        "/inventory/restock",
-        Some(json!({"quantity": 1})),
-    )
-    .await;
+    restock(&app, 1).await;
 
     let mut requests = tokio::task::JoinSet::new();
     for _ in 0..10 {
@@ -474,22 +379,8 @@ async fn only_admin_can_restock(pool: PgPool) {
 #[sqlx::test]
 async fn others_reservation_is_not_found(pool: PgPool) {
     let app = app(pool).await;
-    send(
-        &app,
-        "POST",
-        "/inventory/restock",
-        Some(json!({ "quantity": 5 })),
-    )
-    .await;
-    let (_, body) = send_as(
-        &app,
-        Some(ALICE),
-        "POST",
-        "/reservations",
-        Some(json!({ "quantity": 2 })),
-    )
-    .await;
-    let id = body["id"].as_u64().unwrap();
+    restock(&app, 5).await;
+    let id = reserve_as(&app, ALICE, 2).await;
 
     for (method, uri) in [
         ("GET", format!("/reservations/{id}")),
@@ -530,21 +421,9 @@ async fn concurrent_confirms_and_restocks_keep_every_update(pool: PgPool) {
     const PAIRS: u64 = 20;
     warm_up(&pool).await;
     let app = app(pool).await;
-    send(
-        &app,
-        "POST",
-        "/inventory/restock",
-        Some(json!({ "quantity": PAIRS })),
-    )
-    .await;
+    restock(&app, PAIRS).await;
     for _ in 0..PAIRS {
-        send(
-            &app,
-            "POST",
-            "/reservations",
-            Some(json!({ "quantity": 1 })),
-        )
-        .await;
+        reserve(&app, 1).await;
     }
 
     let mut requests = tokio::task::JoinSet::new();
@@ -582,24 +461,10 @@ async fn concurrent_confirms_and_restocks_keep_every_update(pool: PgPool) {
 #[sqlx::test]
 async fn others_finished_reservation_is_not_found(pool: PgPool) {
     let app = app(pool).await;
-    send(
-        &app,
-        "POST",
-        "/inventory/restock",
-        Some(json!({ "quantity": 5 })),
-    )
-    .await;
+    restock(&app, 5).await;
 
     for action in ["confirm", "cancel"] {
-        let (_, body) = send_as(
-            &app,
-            Some(ALICE),
-            "POST",
-            "/reservations",
-            Some(json!({ "quantity": 1 })),
-        )
-        .await;
-        let id = body["id"].as_u64().unwrap();
+        let id = reserve_as(&app, ALICE, 1).await;
         let (status, _) = send_as(
             &app,
             Some(ALICE),
@@ -631,21 +496,8 @@ async fn others_finished_reservation_is_not_found(pool: PgPool) {
 async fn concurrent_confirms_of_same_reservation_ship_once(pool: PgPool) {
     warm_up(&pool).await;
     let app = app(pool).await;
-    send(
-        &app,
-        "POST",
-        "/inventory/restock",
-        Some(json!({ "quantity": 5 })),
-    )
-    .await;
-    let (_, body) = send(
-        &app,
-        "POST",
-        "/reservations",
-        Some(json!({ "quantity": 1 })),
-    )
-    .await;
-    let id = body["id"].as_u64().unwrap();
+    restock(&app, 5).await;
+    let id = reserve(&app, 1).await;
 
     let mut requests = tokio::task::JoinSet::new();
     for _ in 0..10 {
@@ -680,21 +532,8 @@ async fn concurrent_confirms_of_same_reservation_ship_once(pool: PgPool) {
 #[sqlx::test]
 async fn reserve_with_used_id_fails_without_overwriting(pool: PgPool) {
     let app = app(pool.clone()).await;
-    send(
-        &app,
-        "POST",
-        "/inventory/restock",
-        Some(json!({ "quantity": 5 })),
-    )
-    .await;
-    send_as(
-        &app,
-        Some(ALICE),
-        "POST",
-        "/reservations",
-        Some(json!({ "quantity": 1 })),
-    )
-    .await;
+    restock(&app, 5).await;
+    reserve_as(&app, ALICE, 1).await;
     sqlx::query("UPDATE inventory SET next_id = 0")
         .execute(&pool)
         .await
