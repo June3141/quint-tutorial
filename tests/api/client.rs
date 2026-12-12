@@ -13,6 +13,9 @@ pub const ADMIN: &str = "admin-token";
 pub const ALICE: &str = "alice-token";
 pub const BOB: &str = "bob-token";
 
+/// 準備の補助関数が使う商品。経路では `/products/apple` と直接書く
+pub const PRODUCT: &str = "apple";
+
 /// 利用者を登録したアプリを作る。トークンは平文では保存せず、SHA-256 だけを持つ
 pub async fn app(pool: PgPool) -> Router {
     sqlx::query(
@@ -81,19 +84,19 @@ pub async fn warm_up(pool: &PgPool) {
     drop(connections.join_all().await);
 }
 
-/// 準備のための入荷。管理者として送り、成功を前提にする。入荷そのものを確かめるテストでは使わない
+/// 準備のための PRODUCT の入荷。管理者として送り、成功を前提にする。入荷そのものを確かめるテストでは使わない
 pub async fn restock(app: &Router, quantity: u64) {
     let (status, body) = send(
         app,
         "POST",
-        "/inventory/restock",
+        "/products/apple/restock",
         Some(json!({ "quantity": quantity })),
     )
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT, "restock {quantity}: {body}");
 }
 
-/// 準備のための取り置き。管理者として送り、作った取り置きの ID を返す
+/// 準備のための PRODUCT の取り置き。管理者として送り、作った取り置きの ID を返す
 pub async fn reserve(app: &Router, quantity: u64) -> u64 {
     reserve_as(app, ADMIN, quantity).await
 }
@@ -104,7 +107,7 @@ pub async fn reserve_as(app: &Router, token: &str, quantity: u64) -> u64 {
         Some(token),
         "POST",
         "/reservations",
-        Some(json!({ "quantity": quantity })),
+        Some(json!({ "product": PRODUCT, "quantity": quantity })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "reserve {quantity}: {body}");

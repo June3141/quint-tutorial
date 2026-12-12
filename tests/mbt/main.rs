@@ -37,6 +37,7 @@ impl From<&Reservation> for spec::Reservation {
     fn from(reservation: &Reservation) -> Self {
         Self {
             owner: reservation.owner.clone(),
+            product: reservation.product.clone(),
             quantity: reservation.quantity,
             status: spec::Status::from(reservation.status),
         }
@@ -48,7 +49,7 @@ impl State<InventoryDriver> for spec::Inventory {
         let inventory = &driver.inventory;
 
         Ok(Self {
-            stock: inventory.stock(),
+            stock: inventory.stock().clone(),
             next_id: inventory.next_id(),
             reservations: inventory
                 .reservations()
@@ -66,12 +67,12 @@ impl Driver for InventoryDriver {
     fn step(&mut self, step: &Step) -> Result {
         switch!(step {
             init => *self = Self::default(),
-            doRestock(quantity) => {
-                let result = self.inventory.restock(quantity);
+            doRestock(product: String, quantity) => {
+                let result = self.inventory.restock(&product, quantity);
                 self.record(result);
             },
-            doReserve(user: String, quantity) => {
-                let result = self.inventory.reserve(&user, quantity);
+            doReserve(user: String, product: String, quantity) => {
+                let result = self.inventory.reserve(&user, &product, quantity);
                 self.record(result);
             },
             doConfirm(user: String, id) => {
