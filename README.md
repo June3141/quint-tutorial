@@ -11,6 +11,7 @@
 | `spec/inventory.qnt` | 在庫取り置きの仕様 |
 | `spec/inventory_test.qnt` | 不変条件、ランダム探索の手順、ストーリーごとのテスト。MBT もこのファイルを使う |
 | `spec/concurrent_operations.qnt` | 入荷・取り置き・確定・取り消しが同時に走るモデル。ロックで更新の消失・売り越し・二重出荷を防げることを確かめる |
+| `spec/lock_order.qnt` | 複数の商品をまとめて取り置くときに、商品のロックを取る順番のモデル。名前の順に取ればデッドロックしないことを確かめる |
 | `src/domain/` | 在庫取り置きのドメインロジック |
 | `src/http.rs` | axum による HTTP API |
 | `src/db.rs` | PostgreSQL への読み書き |
@@ -56,6 +57,10 @@ curl -X POST localhost:3000/products/apple/restock -H 'Authorization: Bearer adm
 curl -X POST localhost:3000/reservations -H 'Authorization: Bearer alice-secret' \
   -H 'Content-Type: application/json' -d '{"product": "apple", "quantity": 1}'
 curl localhost:3000/products/apple -H 'Authorization: Bearer alice-secret'
+# 複数の商品をまとめて取り置く。全部成功するか、全部取り消すかのどちらか
+curl -X POST localhost:3000/reservations/batch -H 'Authorization: Bearer alice-secret' \
+  -H 'Content-Type: application/json' \
+  -d '{"items": [{"product": "apple", "quantity": 1}, {"product": "banana", "quantity": 2}]}'
 ```
 
 `.env` で `POSTGRES_USER` や `POSTGRES_DB` を変えた場合は、`-U` と `-d` もそろえます。
