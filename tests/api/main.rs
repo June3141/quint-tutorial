@@ -1,15 +1,14 @@
 use axum::http::StatusCode;
 use serde_json::json;
 use sqlx::PgPool;
-use stock_reservation_api::http;
 
-use client::send;
+use client::{ALICE, BOB, app, send, send_as};
 
 mod client;
 
 #[sqlx::test]
 async fn restock_increases_stock_and_available(pool: PgPool) {
-    let app = http::router(pool);
+    let app = app(pool).await;
 
     let (status, body) = send(&app, "GET", "/inventory", None).await;
     assert_eq!(status, StatusCode::OK);
@@ -32,7 +31,7 @@ async fn restock_increases_stock_and_available(pool: PgPool) {
 
 #[sqlx::test]
 async fn reserve_returns_id_and_decreases_available(pool: PgPool) {
-    let app = http::router(pool);
+    let app = app(pool).await;
     let stock = 5;
     send(
         &app,
@@ -60,7 +59,7 @@ async fn reserve_returns_id_and_decreases_available(pool: PgPool) {
 
 #[sqlx::test]
 async fn get_reservation_returns_quantity_and_status(pool: PgPool) {
-    let app = http::router(pool);
+    let app = app(pool).await;
     send(
         &app,
         "POST",
@@ -83,7 +82,7 @@ async fn get_reservation_returns_quantity_and_status(pool: PgPool) {
 
 #[sqlx::test]
 async fn confirm_reduces_stock(pool: PgPool) {
-    let app = http::router(pool);
+    let app = app(pool).await;
     let stock = 5;
     send(
         &app,
@@ -121,7 +120,7 @@ async fn confirm_reduces_stock(pool: PgPool) {
 
 #[sqlx::test]
 async fn cancel_restores_available(pool: PgPool) {
-    let app = http::router(pool);
+    let app = app(pool).await;
     let stock = 5;
     send(
         &app,
@@ -156,7 +155,7 @@ async fn cancel_restores_available(pool: PgPool) {
 
 #[sqlx::test]
 async fn reserve_over_available_is_conflict(pool: PgPool) {
-    let app = http::router(pool);
+    let app = app(pool).await;
     let stock = 5;
     send(
         &app,
@@ -182,7 +181,7 @@ async fn reserve_over_available_is_conflict(pool: PgPool) {
 
 #[sqlx::test]
 async fn confirmed_reservation_cannot_change(pool: PgPool) {
-    let app = http::router(pool);
+    let app = app(pool).await;
     send(
         &app,
         "POST",
@@ -215,7 +214,7 @@ async fn confirmed_reservation_cannot_change(pool: PgPool) {
 
 #[sqlx::test]
 async fn cancelled_reservation_cannot_change(pool: PgPool) {
-    let app = http::router(pool);
+    let app = app(pool).await;
     send(
         &app,
         "POST",
@@ -248,7 +247,7 @@ async fn cancelled_reservation_cannot_change(pool: PgPool) {
 
 #[sqlx::test]
 async fn zero_quantity_is_bad_request(pool: PgPool) {
-    let app = http::router(pool);
+    let app = app(pool).await;
 
     for uri in ["/inventory/restock", "/reservations"] {
         let (status, _) = send(&app, "POST", uri, Some(json!({ "quantity": 0 }))).await;
@@ -261,7 +260,7 @@ async fn zero_quantity_is_bad_request(pool: PgPool) {
 
 #[sqlx::test]
 async fn unknown_reservation_is_not_found(pool: PgPool) {
-    let app = http::router(pool);
+    let app = app(pool).await;
 
     for (method, uri) in [
         ("GET", "/reservations/0"),
@@ -275,7 +274,7 @@ async fn unknown_reservation_is_not_found(pool: PgPool) {
 
 #[sqlx::test]
 async fn rejected_body_returns_json_error(pool: PgPool) {
-    let app = http::router(pool);
+    let app = app(pool).await;
 
     // `send` は妥当な JSON しか送れないため、空 body を壊れた JSON の代わりにする
     for (body, expected) in [
@@ -296,7 +295,7 @@ async fn rejected_body_returns_json_error(pool: PgPool) {
 
 #[sqlx::test]
 async fn restock_over_stock_limit_is_conflict(pool: PgPool) {
-    let app = http::router(pool);
+    let app = app(pool).await;
     send(
         &app,
         "POST",
@@ -322,7 +321,7 @@ async fn restock_over_stock_limit_is_conflict(pool: PgPool) {
 
 #[sqlx::test]
 async fn rejected_path_returns_json_error(pool: PgPool) {
-    let app = http::router(pool);
+    let app = app(pool).await;
 
     for (method, uri) in [
         ("GET", "/reservations/abc"),
@@ -337,7 +336,7 @@ async fn rejected_path_returns_json_error(pool: PgPool) {
 
 #[sqlx::test]
 async fn database_failure_returns_json_error(pool: PgPool) {
-    let app = http::router(pool.clone());
+    let app = app(pool.clone()).await;
     pool.close().await;
 
     for (method, uri, body) in [
@@ -366,7 +365,7 @@ async fn concurrent_reserves_for_last_item_succeed_only_once(pool: PgPool) {
         warm.spawn(async move { pool.acquire().await.unwrap() });
     }
     drop(warm.join_all().await);
-    let app = http::router(pool);
+    let app = app(pool).await;
     send(
         &app,
         "POST",
@@ -401,4 +400,98 @@ async fn concurrent_reserves_for_last_item_succeed_only_once(pool: PgPool) {
 
     let (_, body) = send(&app, "GET", "/inventory", None).await;
     assert_eq!(body, json!({"stock": 1, "available": 0}));
+}
+
+#[sqlx::test]
+async fn request_without_valid_token_is_unauthorized(pool: PgPool) {
+    let app = app(pool).await;
+
+    for token in [None, Some("unknown-token")] {
+        for (method, uri, body) in [
+            ("GET", "/inventory", None),
+            ("POST", "/inventory/restock", Some(json!({ "quantity": 1 }))),
+            ("POST", "/reservations", Some(json!({ "quantity": 1 }))),
+            ("GET", "/reservations/0", None),
+            ("POST", "/reservations/0/confirm", None),
+            ("POST", "/reservations/0/cancel", None),
+        ] {
+            let (status, response) = send_as(&app, token, method, uri, body).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{token:?} {method} {uri}");
+            assert!(response["error"].is_string(), "{method} {uri}: {response}");
+        }
+    }
+
+    let (status, _) = send_as(&app, None, "GET", "/health", None).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[sqlx::test]
+async fn only_admin_can_restock(pool: PgPool) {
+    let app = app(pool).await;
+
+    let (status, response) = send_as(
+        &app,
+        Some(ALICE),
+        "POST",
+        "/inventory/restock",
+        Some(json!({ "quantity": 5 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(response["error"].is_string(), "{response}");
+
+    let (_, body) = send_as(&app, Some(ALICE), "GET", "/inventory", None).await;
+    assert_eq!(body, json!({"stock": 0, "available": 0}));
+}
+
+// 他人の取り置きは、存在しない ID と同じく 404 にする。403 にすると ID の存在が分かってしまう
+#[sqlx::test]
+async fn others_reservation_is_not_found(pool: PgPool) {
+    let app = app(pool).await;
+    send(
+        &app,
+        "POST",
+        "/inventory/restock",
+        Some(json!({ "quantity": 5 })),
+    )
+    .await;
+    let (_, body) = send_as(
+        &app,
+        Some(ALICE),
+        "POST",
+        "/reservations",
+        Some(json!({ "quantity": 2 })),
+    )
+    .await;
+    let id = body["id"].as_u64().unwrap();
+
+    for (method, uri) in [
+        ("GET", format!("/reservations/{id}")),
+        ("POST", format!("/reservations/{id}/confirm")),
+        ("POST", format!("/reservations/{id}/cancel")),
+    ] {
+        let (status, _) = send_as(&app, Some(BOB), method, &uri, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {uri}");
+    }
+
+    let (status, body) = send_as(
+        &app,
+        Some(ALICE),
+        "GET",
+        &format!("/reservations/{id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["status"], "reserved");
+
+    let (status, _) = send_as(
+        &app,
+        Some(ALICE),
+        "POST",
+        &format!("/reservations/{id}/confirm"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
 }
