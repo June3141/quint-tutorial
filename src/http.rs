@@ -33,17 +33,21 @@ pub fn router(pool: PgPool) -> Router {
 
 impl IntoResponse for InventoryError {
     fn into_response(self) -> Response {
-        let status = match self {
-            InventoryError::AvailableShortage { .. } => StatusCode::CONFLICT,
-            InventoryError::InvalidQuantity => StatusCode::BAD_REQUEST,
-            InventoryError::NotFound { .. } => StatusCode::NOT_FOUND,
-            InventoryError::NotReserved { .. } => StatusCode::CONFLICT,
-            InventoryError::StockLimitExceeded { .. } => StatusCode::CONFLICT,
+        // code は spec の Outcome と同じ名前にする。変えるとクライアントと spec の対応が切れる
+        let (status, code) = match self {
+            InventoryError::AvailableShortage { .. } => (StatusCode::CONFLICT, "AvailableShortage"),
+            InventoryError::InvalidQuantity => (StatusCode::BAD_REQUEST, "InvalidQuantity"),
+            InventoryError::NotFound { .. } => (StatusCode::NOT_FOUND, "NotFound"),
+            InventoryError::NotReserved { .. } => (StatusCode::CONFLICT, "NotReserved"),
+            InventoryError::StockLimitExceeded { .. } => {
+                (StatusCode::CONFLICT, "StockLimitExceeded")
+            }
         };
 
         (
             status,
             Json(json!({
+                "code": code,
                 "error": self.to_string()
             })),
         )

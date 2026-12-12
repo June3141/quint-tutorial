@@ -609,3 +609,62 @@ async fn concurrent_confirm_and_cancel_of_same_reservation_apply_only_one(pool: 
     let stock = PAIRS - confirmed;
     assert_eq!(body, json!({"stock": stock, "available": stock}));
 }
+
+// 拒否の理由は spec の outcome と同じ名前の code で返す。409 は理由が 3 つあり、状態コードだけでは区別できない
+#[sqlx::test]
+async fn rejection_carries_spec_outcome_as_code(pool: PgPool) {
+    let app = app(pool).await;
+    // 確定で在庫が 1 減るので、上限まで入荷しておくと、残りの余裕は 1 になる
+    restock(&app, MAX_STOCK).await;
+    let confirmed = reserve(&app, 1).await;
+    send(
+        &app,
+        "POST",
+        &format!("/reservations/{confirmed}/confirm"),
+        None,
+    )
+    .await;
+
+    for (method, uri, body, status, code) in [
+        (
+            "POST",
+            "/reservations".to_string(),
+            Some(json!({ "quantity": 0 })),
+            StatusCode::BAD_REQUEST,
+            "InvalidQuantity",
+        ),
+        (
+            "POST",
+            "/reservations/99/confirm".to_string(),
+            None,
+            StatusCode::NOT_FOUND,
+            "NotFound",
+        ),
+        (
+            "POST",
+            format!("/reservations/{confirmed}/cancel"),
+            None,
+            StatusCode::CONFLICT,
+            "NotReserved",
+        ),
+        (
+            "POST",
+            "/reservations".to_string(),
+            Some(json!({ "quantity": MAX_STOCK })),
+            StatusCode::CONFLICT,
+            "AvailableShortage",
+        ),
+        (
+            "POST",
+            "/inventory/restock".to_string(),
+            Some(json!({ "quantity": 2 })),
+            StatusCode::CONFLICT,
+            "StockLimitExceeded",
+        ),
+    ] {
+        let (actual, response) = send(&app, method, &uri, body).await;
+        assert_eq!(actual, status, "{method} {uri}: {response}");
+        assert_eq!(response["code"], code, "{method} {uri}: {response}");
+        assert!(response["error"].is_string(), "{method} {uri}: {response}");
+    }
+}
