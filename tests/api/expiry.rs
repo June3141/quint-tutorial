@@ -125,3 +125,71 @@ async fn confirm_that_waited_past_expiry_is_expired(pool: PgPool) {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["code"], "Expired");
 }
+
+// 期限の近い取り置きも、期限までは販売可能数から引く。読む取り置きを期限で絞っても、期限内のものを取りこぼさない
+#[sqlx::test]
+async fn reservation_near_expiry_still_holds_stock(pool: PgPool) {
+    let app = app(pool.clone()).await;
+    restock(&app, 1).await;
+    let id = reserve_as(&app, ALICE, 1).await;
+    sqlx::query(
+        "UPDATE reservations SET expires_at = extract(epoch FROM clock_timestamp())::bigint + 5 WHERE id = $1",
+    )
+    .bind(id as i64)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let (status, body) = send(&app, "GET", "/products/apple", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["available"], 0);
+
+    let (status, body) = send_as(
+        &app,
+        Some(BOB),
+        "POST",
+        "/reservations",
+        Some(json!({ "product": "apple", "quantity": 1 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "AvailableShortage");
+}
+
+// 終わった取り置きを読まなくなっても、確定済みの取り置きは照会でき、もう一度確定すると NotReserved を返す
+#[sqlx::test]
+async fn confirmed_reservation_is_still_found(pool: PgPool) {
+    let app = app(pool).await;
+    restock(&app, 1).await;
+    let id = reserve_as(&app, ALICE, 1).await;
+    send_as(
+        &app,
+        Some(ALICE),
+        "POST",
+        &format!("/reservations/{id}/confirm"),
+        None,
+    )
+    .await;
+
+    let (status, body) = send_as(
+        &app,
+        Some(ALICE),
+        "GET",
+        &format!("/reservations/{id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "confirmed");
+
+    let (status, body) = send_as(
+        &app,
+        Some(ALICE),
+        "POST",
+        &format!("/reservations/{id}/confirm"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "NotReserved");
+}
