@@ -1,6 +1,7 @@
 mod spec;
 
 use quint_connect::{Driver, Result, State, Step, quint_run, switch};
+use serde::de::IgnoredAny;
 use stock_reservation_domain::inventory::{Inventory, InventoryError, Reservation, Status};
 use stock_reservation_domain::user::UserId;
 
@@ -63,6 +64,7 @@ impl State<InventoryDriver> for spec::Inventory {
                 .collect(),
             outcome: driver.outcome.clone(),
             now: driver.now,
+            restocked: IgnoredAny,
         })
     }
 }

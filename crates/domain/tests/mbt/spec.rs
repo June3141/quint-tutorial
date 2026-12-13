@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 
 #[derive(Deserialize, Debug, PartialEq, Eq)]
 #[serde(tag = "tag")]
@@ -34,7 +35,7 @@ pub struct Reservation {
 }
 
 // spec の変数はすべてここで受ける。知らない変数を黙って捨てると、spec に足した変数が比べられないまま MBT が通る
-#[derive(Deserialize, Debug, PartialEq, Eq)]
+#[derive(Deserialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Inventory {
     pub stock: BTreeMap<String, u64>,
@@ -42,4 +43,6 @@ pub struct Inventory {
     pub next_id: u64,
     pub outcome: Outcome,
     pub now: u64,
+    /// invariant の検査専用で、Rust 実装は持たない。受けるだけで比べない
+    pub restocked: IgnoredAny,
 }
