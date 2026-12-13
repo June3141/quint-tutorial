@@ -13,7 +13,7 @@ use serde_json::json;
 use sqlx::{PgConnection, PgPool};
 
 use crate::db;
-use crate::domain::inventory::{Inventory, InventoryError, Status};
+use crate::domain::inventory::{Inventory, InventoryError, Reservation, Status};
 
 async fn health() -> &'static str {
     "ok"
@@ -368,11 +368,14 @@ enum ReservationStatus {
     Reserved,
     Confirmed,
     Cancelled,
+    Expired,
 }
 
-impl From<Status> for ReservationStatus {
-    fn from(status: Status) -> Self {
-        match status {
+impl ReservationStatus {
+    // 期限切れはドメインの状態ではなく、照会した時刻で決まる見え方
+    fn of(reservation: &Reservation, now: u64) -> Self {
+        match reservation.status {
+            Status::Reserved if !reservation.is_active(now) => Self::Expired,
             Status::Reserved => Self::Reserved,
             Status::Confirmed => Self::Confirmed,
             Status::Cancelled => Self::Cancelled,
@@ -386,7 +389,7 @@ async fn get_reservation(
     PathParam(id): PathParam<u64>,
 ) -> Result<Json<ReservationResponse>, ApiError> {
     let mut tx = pool.begin().await?;
-    let (inventory, _) = load_reservation_product(&mut tx, id).await?;
+    let (inventory, now) = load_reservation_product(&mut tx, id).await?;
 
     let reservation = inventory.reservation(&user.id, id)?;
 
@@ -394,7 +397,7 @@ async fn get_reservation(
         id,
         product: reservation.product.clone(),
         quantity: reservation.quantity,
-        status: reservation.status.into(),
+        status: ReservationStatus::of(reservation, now),
     }))
 }
 
