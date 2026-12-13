@@ -4,7 +4,7 @@ use axum::http::StatusCode;
 use serde_json::json;
 use sqlx::PgPool;
 
-use crate::client::{PRODUCT, app, reserve, restock, send, warm_up};
+use crate::client::{PRODUCT, app, reserve, restock, send, wait_until_blocked_on_lock, warm_up};
 
 // spec/concurrent_operations.qnt の lastItemOversoldTest で示した「最後の 1 個の争奪」を、実装に同時リクエストで確かめる。
 // 取り置きの読み書きの間に割り込まれると、複数のリクエストが成功して売り越す
@@ -386,29 +386,4 @@ async fn product_read_sees_stock_and_reservations_at_same_point(pool: PgPool) {
     let (status, body) = read.await.unwrap();
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body, json!({ "stock": 3, "available": 2 }));
-}
-
-/// テーブルのロックを待っている文が現れるまで待つ。現れないまま 5 秒たったら失敗にする
-async fn wait_until_blocked_on_lock(pool: &PgPool, table: &str) {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    loop {
-        let (waiting,): (bool,) = sqlx::query_as(
-            "SELECT EXISTS (
-                 SELECT 1 FROM pg_stat_activity
-                 WHERE wait_event_type = 'Lock' AND query LIKE '%FROM ' || $1 || '%'
-             )",
-        )
-        .bind(table)
-        .fetch_one(pool)
-        .await
-        .unwrap();
-        if waiting {
-            return;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "no query waited for the lock on {table}"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
 }
