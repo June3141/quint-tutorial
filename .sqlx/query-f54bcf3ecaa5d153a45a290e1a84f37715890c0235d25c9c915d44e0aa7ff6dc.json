@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, owner, product, quantity, status, expires_at\nFROM reservations\nWHERE product = $1\n",
+  "query": "-- 販売可能数に効く期限内の取り置きと、操作する取り置き ($3) だけを読む。\n-- status = 'reserved' AND expires_at > $2 は Reservation::is_active と同じ条件で、\n-- これより狭めると期限内の取り置きを読み落とし、売り越す\nSELECT id, owner, product, quantity, status, expires_at\nFROM reservations\nWHERE product = $1\n  AND ((status = 'reserved' AND expires_at > $2) OR id = $3)\n",
   "describe": {
     "columns": [
       {
@@ -72,7 +72,9 @@
     ],
     "parameters": {
       "Left": [
-        "Text"
+        "Text",
+        "Int8",
+        "Int8"
       ]
     },
     "nullable": [
@@ -84,5 +86,5 @@
       false
     ]
   },
-  "hash": "8d1ab69fac2b30a64798688f1582ff09222000ae75b52cf6d2653031e81b052a"
+  "hash": "f54bcf3ecaa5d153a45a290e1a84f37715890c0235d25c9c915d44e0aa7ff6dc"
 }

@@ -29,7 +29,7 @@ impl PgInventoryReader {
 impl InventoryReader for PgInventoryReader {
     async fn product(&self, product: &str) -> Result<InventorySnapshot, RepositoryError> {
         let mut tx = self.begin().await?;
-        snapshot_of(&mut tx, product).await
+        snapshot_of(&mut tx, product, None).await
     }
 
     async fn product_of_reservation(
@@ -43,7 +43,7 @@ impl InventoryReader for PgInventoryReader {
             .map_err(unavailable)?;
 
         match product {
-            Some(product) => Ok(Some(snapshot_of(&mut tx, &product).await?)),
+            Some(product) => Ok(Some(snapshot_of(&mut tx, &product, Some(id)).await?)),
             None => Ok(None),
         }
     }
@@ -53,6 +53,7 @@ impl InventoryReader for PgInventoryReader {
 async fn snapshot_of(
     tx: &mut Transaction<'static, Postgres>,
     product: &str,
+    target: Option<u64>,
 ) -> Result<InventorySnapshot, RepositoryError> {
     let now = sqlx::query_file_scalar!("sql/current_time.sql")
         .fetch_one(&mut **tx)
@@ -62,7 +63,7 @@ async fn snapshot_of(
         .fetch_optional(&mut **tx)
         .await
         .map_err(unavailable)?;
-    let reservations = reservations_of(tx, product).await?;
+    let reservations = reservations_of(tx, product, now, target).await?;
 
     Ok(InventorySnapshot {
         inventory: Inventory::restore(stock_entry(product, stock), reservations, 0),

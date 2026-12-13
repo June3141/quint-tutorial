@@ -76,7 +76,11 @@ impl FakeTx {
 }
 
 impl InventoryTx for FakeTx {
-    async fn lock(&mut self, product: &str) -> Result<LockedInventory, RepositoryError> {
+    async fn lock(
+        &mut self,
+        product: &str,
+        _target: Option<u64>,
+    ) -> Result<LockedInventory, RepositoryError> {
         Ok(self.locked(product, 0))
     }
 

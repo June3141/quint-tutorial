@@ -34,7 +34,7 @@ impl<U: InventoryUnitOfWork> InventoryCommands<U> {
 
         let mut tx = self.unit_of_work.begin().await?;
         tx.ensure_product(product).await?;
-        let mut locked = tx.lock(product).await?;
+        let mut locked = tx.lock(product, None).await?;
 
         locked.inventory.restock(product, quantity)?;
 
@@ -134,5 +134,5 @@ async fn lock_reservation_product(
         .product_of(id)
         .await?
         .ok_or(InventoryError::NotFound { id })?;
-    Ok(tx.lock(&product).await?)
+    Ok(tx.lock(&product, Some(id)).await?)
 }

@@ -35,10 +35,12 @@ pub trait InventoryUnitOfWork: Clone + Send + Sync + 'static {
 pub trait InventoryTx: Send {
     /// 商品をロックしてから、在庫と取り置きを読む。同じ商品への操作はここで直列化される。
     /// 時刻はロックを取った後のものを返すこと。ロックを待つ間に期限が過ぎても古い時刻で確定でき、
-    /// 期限切れとして他の人に渡った在庫を二重に使う
+    /// 期限切れとして他の人に渡った在庫を二重に使う。
+    /// 取り置きは、期限内のものと `target` を含んでいればよい。読む量の都合で、それ以外は省いてよい
     fn lock(
         &mut self,
         product: &str,
+        target: Option<u64>,
     ) -> impl Future<Output = Result<LockedInventory, RepositoryError>> + Send;
 
     /// 商品の行のロックだけを取り、何も読まない。ロックを取る順番だけを決めたいときに使う
@@ -95,6 +97,7 @@ pub struct InventorySnapshot {
 }
 
 /// 在庫の照会。ロックを取らないので、書く処理を待たず、書く処理も待たせない。
+/// 取り置きは `InventoryTx::lock` と同じく、期限内のものと照会する取り置きを含んでいればよい。
 /// 1 回の呼び出しで読むデータは、すべて同じ時点のものであること。
 /// 在庫と取り置きを別の時点で読むと、間に入った確定の分だけ販売可能数がずれる
 pub trait InventoryReader: Clone + Send + Sync + 'static {
