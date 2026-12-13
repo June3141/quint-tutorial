@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, admin\nFROM users\nWHERE token_hash = sha256(convert_to($1, 'UTF8'))\n  AND deleted_at IS NULL\n",
+  "query": "SELECT id, admin\nFROM users\nWHERE token_hash = sha256(convert_to($1, 'UTF8'))\n  AND deleted_at IS NULL\n  AND token_expires_at > extract(epoch FROM clock_timestamp())::bigint\n",
   "describe": {
     "columns": [
       {
@@ -36,5 +36,5 @@
       false
     ]
   },
-  "hash": "1b2135704825f61ad9b6a3f9e3bc6c04df25a0cac3b5c981c2ac4e645eed3bb8"
+  "hash": "efc70989403d24c80e8614fb017f468bde6f5e1793bea5be1103978e2c7c3387"
 }

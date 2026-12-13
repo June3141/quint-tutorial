@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 use crate::extract::{CurrentUser, JsonBody, PathParam};
 use crate::{ApiError, AppState};
 use stock_reservation_domain::user::Role;
-use stock_reservation_services::ports::{InventoryReader, InventoryUnitOfWork, UserRepository};
+use stock_reservation_services::ports::{
+    InventoryReader, InventoryUnitOfWork, IssuedToken, UserRepository,
+};
 use stock_reservation_services::users::UserService;
 
 pub fn router<I: InventoryUnitOfWork, R: InventoryReader, U: UserRepository>()
@@ -30,6 +32,17 @@ struct RegisterUserRequest {
 #[derive(Serialize)]
 struct TokenResponse {
     token: String,
+    /// 期限 (UNIX 時刻の秒)。過ぎたら再発行する
+    expires_at: u64,
+}
+
+impl From<IssuedToken> for TokenResponse {
+    fn from(issued: IssuedToken) -> Self {
+        Self {
+            token: issued.token,
+            expires_at: issued.expires_at,
+        }
+    }
 }
 
 async fn register_user<U: UserRepository>(
@@ -41,7 +54,7 @@ async fn register_user<U: UserRepository>(
         .register(&actor, request.id, Role::from_admin_flag(request.admin))
         .await?;
 
-    Ok((StatusCode::CREATED, Json(TokenResponse { token })))
+    Ok((StatusCode::CREATED, Json(TokenResponse::from(token))))
 }
 
 async fn reissue_token<U: UserRepository>(
@@ -50,7 +63,7 @@ async fn reissue_token<U: UserRepository>(
     PathParam(id): PathParam<String>,
 ) -> Result<Json<TokenResponse>, ApiError> {
     let token = users.reissue_token(&actor, id).await?;
-    Ok(Json(TokenResponse { token }))
+    Ok(Json(TokenResponse::from(token)))
 }
 
 async fn delete_user<U: UserRepository>(

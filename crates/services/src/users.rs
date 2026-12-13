@@ -1,6 +1,6 @@
 use super::ServiceError;
-use super::ports::{RepositoryError, UserRepository};
-use stock_reservation_domain::user::{Role, User, UserError, UserId};
+use super::ports::{IssuedToken, RepositoryError, UserRepository};
+use stock_reservation_domain::user::{Role, TOKEN_TTL, User, UserError, UserId};
 
 #[derive(Clone)]
 pub struct UserService<R> {
@@ -23,25 +23,29 @@ impl<R: UserRepository> UserService<R> {
         actor: &User,
         id: String,
         role: Role,
-    ) -> Result<String, ServiceError> {
+    ) -> Result<IssuedToken, ServiceError> {
         require_admin(actor)?;
         let id = UserId::parse(id)?;
 
-        match self.users.register(&id, role).await {
+        match self.users.register(&id, role, TOKEN_TTL).await {
             Err(RepositoryError::Conflict) => Err(UserError::AlreadyExists.into()),
             result => Ok(result?),
         }
     }
 
     /// 本人か管理者が再発行できる。トークンを失くした本人は自分では呼べないので、管理者が代わりに発行する
-    pub async fn reissue_token(&self, actor: &User, id: String) -> Result<String, ServiceError> {
+    pub async fn reissue_token(
+        &self,
+        actor: &User,
+        id: String,
+    ) -> Result<IssuedToken, ServiceError> {
         let id = UserId::parse(id)?;
         if actor.id != id {
             require_admin(actor)?;
         }
 
         self.users
-            .reissue_token(&id)
+            .reissue_token(&id, TOKEN_TTL)
             .await?
             .ok_or(UserError::NotFound.into())
     }

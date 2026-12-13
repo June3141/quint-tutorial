@@ -22,6 +22,10 @@ impl UserId {
     }
 }
 
+/// トークンの有効期間 (秒)。登録・再発行のたびに、その時点から数え直す。
+/// 変えるときは、既存の利用者に期限を付けたマイグレーションの値は変えない (過去の時点の決まりなので)
+pub const TOKEN_TTL: u64 = 90 * 24 * 60 * 60;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
     Admin,
