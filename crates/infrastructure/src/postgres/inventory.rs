@@ -191,13 +191,44 @@ pub(super) fn stock_entry(product: &str, stock: Option<i64>) -> BTreeMap<String,
         .collect()
 }
 
+/// 取り置きの行。取り置きを読む SQL はすべてこの列を同じ名前で返す
+pub(super) struct ReservationRow {
+    pub(super) id: i64,
+    pub(super) owner: String,
+    pub(super) product: String,
+    pub(super) quantity: i64,
+    pub(super) status: String,
+    pub(super) expires_at: i64,
+}
+
+impl ReservationRow {
+    pub(super) fn into_reservation(self) -> Result<(u64, Reservation), RepositoryError> {
+        let status = status_from_text(&self.status).ok_or_else(|| {
+            unavailable(sqlx::Error::Decode(
+                format!("unknown reservation status: {}", self.status).into(),
+            ))
+        })?;
+        Ok((
+            self.id as u64,
+            Reservation {
+                owner: UserId::restore(self.owner),
+                product: self.product,
+                quantity: self.quantity as u64,
+                status,
+                expires_at: self.expires_at as u64,
+            },
+        ))
+    }
+}
+
 pub(super) async fn reservations_of(
     conn: &mut PgConnection,
     product: &str,
     now: i64,
     target: Option<u64>,
 ) -> Result<BTreeMap<u64, Reservation>, RepositoryError> {
-    let rows = sqlx::query_file!(
+    sqlx::query_file_as!(
+        ReservationRow,
         "sql/reservations_of_product.sql",
         product,
         now,
@@ -205,26 +236,10 @@ pub(super) async fn reservations_of(
     )
     .fetch_all(&mut *conn)
     .await
-    .map_err(unavailable)?;
-
-    rows.into_iter()
-        .map(|row| {
-            let status = status_from_text(&row.status).ok_or_else(|| {
-                sqlx::Error::Decode(format!("unknown reservation status: {}", row.status).into())
-            })?;
-            Ok((
-                row.id as u64,
-                Reservation {
-                    owner: UserId::restore(row.owner),
-                    product: row.product,
-                    quantity: row.quantity as u64,
-                    status,
-                    expires_at: row.expires_at as u64,
-                },
-            ))
-        })
-        .collect::<Result<_, sqlx::Error>>()
-        .map_err(unavailable)
+    .map_err(unavailable)?
+    .into_iter()
+    .map(ReservationRow::into_reservation)
+    .collect()
 }
 
 // 読み書きの対応はこの 2 つで閉じる。綴りを変えるときは両方と、既存の行のマイグレーションをそろえる

@@ -1,9 +1,12 @@
 use sqlx::{PgPool, Postgres, Transaction};
 
-use super::inventory::{reservations_of, stock_entry};
+use super::inventory::{ReservationRow, reservations_of, stock_entry};
 use super::unavailable;
 use stock_reservation_domain::inventory::Inventory;
-use stock_reservation_services::ports::{InventoryReader, InventorySnapshot, RepositoryError};
+use stock_reservation_domain::user::UserId;
+use stock_reservation_services::ports::{
+    InventoryReader, InventorySnapshot, OwnerReservations, RepositoryError,
+};
 
 /// 照会用の読み取り。ロックを取らず、REPEATABLE READ のスナップショットで読む
 #[derive(Clone)]
@@ -46,6 +49,37 @@ impl InventoryReader for PgInventoryReader {
             Some(product) => Ok(Some(snapshot_of(&mut tx, &product, Some(id)).await?)),
             None => Ok(None),
         }
+    }
+
+    async fn reservations_of_owner(
+        &self,
+        owner: &UserId,
+        after: Option<u64>,
+        limit: usize,
+    ) -> Result<OwnerReservations, RepositoryError> {
+        let mut tx = self.begin().await?;
+        let now = sqlx::query_file_scalar!("sql/current_time.sql")
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+        let reservations = sqlx::query_file_as!(
+            ReservationRow,
+            "sql/reservations_of_owner.sql",
+            owner.as_str(),
+            after.map(|id| id as i64),
+            limit as i64
+        )
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(unavailable)?
+        .into_iter()
+        .map(ReservationRow::into_reservation)
+        .collect::<Result<_, _>>()?;
+
+        Ok(OwnerReservations {
+            reservations,
+            now: now as u64,
+        })
     }
 }
 

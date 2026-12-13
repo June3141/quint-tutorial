@@ -14,6 +14,8 @@ pub enum ServiceError {
     Forbidden,
     #[error("at most {max} items can be reserved at once")]
     TooManyItems { max: usize },
+    #[error("page size must be between 1 and {max}")]
+    InvalidPageSize { max: usize },
     #[error("repository error")]
     Repository(#[from] RepositoryError),
 }

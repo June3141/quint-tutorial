@@ -5,7 +5,7 @@ use std::future::Future;
 
 use thiserror::Error;
 
-use stock_reservation_domain::inventory::Inventory;
+use stock_reservation_domain::inventory::{Inventory, Reservation};
 use stock_reservation_domain::user::{Role, User, UserId};
 
 /// 保存先の失敗。サービスが区別する必要のあるものだけを種類にし、残りは中身を問わず包む
@@ -111,6 +111,21 @@ pub trait InventoryReader: Clone + Send + Sync + 'static {
         &self,
         id: u64,
     ) -> impl Future<Output = Result<Option<InventorySnapshot>, RepositoryError>> + Send;
+
+    /// 持ち主が `owner` の取り置きを、`after` より後の ID から ID の順に `limit` 件まで読む
+    fn reservations_of_owner(
+        &self,
+        owner: &UserId,
+        after: Option<u64>,
+        limit: usize,
+    ) -> impl Future<Output = Result<OwnerReservations, RepositoryError>> + Send;
+}
+
+/// 持ち主の取り置きと、読んだ時点の時刻
+#[derive(Debug)]
+pub struct OwnerReservations {
+    pub reservations: Vec<(u64, Reservation)>,
+    pub now: u64,
 }
 
 /// 発行したトークンと、その期限 (秒)
