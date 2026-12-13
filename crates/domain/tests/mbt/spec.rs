@@ -33,8 +33,9 @@ pub struct Reservation {
     pub expires_at: u64,
 }
 
+// spec の変数はすべてここで受ける。知らない変数を黙って捨てると、spec に足した変数が比べられないまま MBT が通る
 #[derive(Deserialize, Debug, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Inventory {
     pub stock: BTreeMap<String, u64>,
     pub reservations: BTreeMap<u64, Reservation>,
