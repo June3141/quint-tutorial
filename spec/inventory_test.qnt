@@ -37,6 +37,8 @@ module inventoryTest {
     invariant inv7 = reservations.keys().forall(id => reservations.get(id).quantity > 0)
     // 在庫のキーは入荷に成功した商品だけ。拒否した入荷がキーを作ると、Rust 実装と状態が食い違う
     invariant inv8 = stock.keys() == restocked.keys()
+    // 期限は作った時刻から TTL 後。時刻は戻らないので、期限が今から TTL より先になることはない
+    invariant inv9 = reservations.keys().forall(id => reservations.get(id).expiresAt <= now + TTL)
 
     // 探索と MBT が境界や終端状態に届いていることを確かめる。届かなければ、invariant はその状態を検査していない
     observation reachedStockLimit = stock.keys().exists(p => stock.get(p) == MAX_STOCK)
@@ -52,6 +54,9 @@ module inventoryTest {
     observation rejectedAsNotReserved = outcome == NotReserved
     observation rejectedAsAvailableShortage = outcome == AvailableShortage
     observation rejectedAsStockLimitExceeded = outcome == StockLimitExceeded
+    observation rejectedAsExpired = outcome == Expired
+    // 期限切れの取り置きの数量が、販売可能数に戻っている
+    observation someoneExpired = reservations.keys().exists(id => statusOf(id) == Reserved and not(active(id)))
 
     action doRestock = {
         // MAX_STOCK を混ぜないと上限での拒否がランダム探索と MBT に現れない
@@ -82,11 +87,18 @@ module inventoryTest {
         cancel(user, id)
     }
 
+    // 期限のちょうど手前とちょうどに届くよう、TTL - 1 と TTL を混ぜる。過ぎた時刻は 1 秒を足して届く
+    action doTick = {
+        nondet seconds = Set(1, TTL - 1, TTL).oneOf()
+        tick(seconds)
+    }
+
     action step = any {
         doRestock,
         doReserve,
         doConfirm,
-        doCancel
+        doCancel,
+        doTick
     }
 
     run confirmReducesStockTest = {
@@ -239,4 +251,65 @@ module inventoryTest {
         init
             .then(restock(P, 0))
             .expect(stock.keys().size() == 0 and outcome == InvalidQuantity)
+
+    // 期限が来た取り置きは、誰も操作しなくても販売可能数に戻る。確定も取り消しもできない
+    run expiredReservationReturnsToAvailableTest = {
+        nondet n = 1.to(10).oneOf()
+        nondet m = 1.to(n).oneOf()
+
+        init
+            .then(restock(P, n))
+            .then(reserve("alice", P, m))
+            .then(tick(TTL))
+            .expect(onlyReservationIs(n, n, Reserved))
+            .then(confirm("alice", 0))
+            .expect(onlyReservationIs(n, n, Reserved) and outcome == Expired)
+            .then(cancel("alice", 0))
+            .expect(onlyReservationIs(n, n, Reserved) and outcome == Expired)
+    }
+
+    // 期限の 1 秒前なら、まだ確定できる
+    run confirmJustBeforeExpiryTest = {
+        nondet n = 1.to(10).oneOf()
+        nondet m = 1.to(n).oneOf()
+
+        init
+            .then(restock(P, n))
+            .then(reserve("alice", P, m))
+            .then(tick(TTL - 1))
+            .expect(onlyReservationIs(n, n - m, Reserved))
+            .then(confirm("alice", 0))
+            .expect(onlyReservationIs(n - m, n - m, Confirmed))
+    }
+
+    // 期限切れで戻った在庫は、別の人が取り置ける。元の持ち主はもう確定できない
+    run expiredStockGoesToNextBuyerTest = {
+        nondet n = 1.to(10).oneOf()
+
+        init
+            .then(restock(P, n))
+            .then(reserve("alice", P, n))
+            .then(reserve("bob", P, 1))
+            .expect(outcome == AvailableShortage)
+            .then(tick(TTL))
+            .then(reserve("bob", P, n))
+            .expect(outcome == Ok and available(P) == 0)
+            .then(confirm("alice", 0))
+            .expect(outcome == Expired and stockOf(P) == n)
+            .then(confirm("bob", 1))
+            .expect(outcome == Ok and stockOf(P) == 0)
+    }
+
+    // 確定済みの取り置きは、期限が過ぎても確定済みのまま。期限で在庫が戻ることはない
+    run confirmedOutlivesExpiryTest = {
+        nondet n = 1.to(10).oneOf()
+        nondet m = 1.to(n).oneOf()
+
+        init
+            .then(restock(P, n))
+            .then(reserve("alice", P, m))
+            .then(confirm("alice", 0))
+            .then(tick(TTL + 1))
+            .expect(onlyReservationIs(n - m, n - m, Confirmed))
+    }
 }

@@ -54,6 +54,8 @@ tasks:
           - rejectedAsNotReserved
           - rejectedAsAvailableShortage
           - rejectedAsStockLimitExceeded
+          - rejectedAsExpired
+          - someoneExpired
         cmd: quint run {{.SPEC}} --main={{.MAIN}} --observation={{.ITEM}}
       # 入荷はいつでも始められて実行が終わらないので、探索の長さを固定する。
       # 宣言した invariant は --invariant なしでも検査される

@@ -8,6 +8,8 @@ struct InventoryDriver {
     inventory: Inventory,
     // 直前の操作の結果。戻り値を捨てると、状態を変えない拒否どうし (NotFound と NotReserved など) を区別できない
     outcome: spec::Outcome,
+    // ドメインは時刻を持たず、操作ごとに受け取る。spec の now に当たる時計をドライバが持つ
+    now: u64,
 }
 
 impl InventoryDriver {
@@ -19,6 +21,7 @@ impl InventoryDriver {
             Err(InventoryError::NotReserved { .. }) => spec::Outcome::NotReserved,
             Err(InventoryError::AvailableShortage { .. }) => spec::Outcome::AvailableShortage,
             Err(InventoryError::StockLimitExceeded { .. }) => spec::Outcome::StockLimitExceeded,
+            Err(InventoryError::Expired { .. }) => spec::Outcome::Expired,
         };
     }
 }
@@ -40,6 +43,7 @@ impl From<&Reservation> for spec::Reservation {
             product: reservation.product.clone(),
             quantity: reservation.quantity,
             status: spec::Status::from(reservation.status),
+            expires_at: reservation.expires_at,
         }
     }
 }
@@ -57,6 +61,7 @@ impl State<InventoryDriver> for spec::Inventory {
                 .map(|(&id, reservation)| (id, spec::Reservation::from(reservation)))
                 .collect(),
             outcome: driver.outcome.clone(),
+            now: driver.now,
         })
     }
 }
@@ -72,22 +77,28 @@ impl Driver for InventoryDriver {
                 self.record(result);
             },
             doReserve(user: String, product: String, quantity) => {
-                let result = self.inventory.reserve(&user, &product, quantity);
+                let result = self.inventory.reserve(&user, &product, quantity, self.now);
                 self.record(result);
             },
             doConfirm(user: String, id) => {
-                let result = self.inventory.confirm(&user, id);
+                let result = self.inventory.confirm(&user, id, self.now);
                 self.record(result);
             },
             doCancel(user: String, id) => {
-                let result = self.inventory.cancel(&user, id);
+                let result = self.inventory.cancel(&user, id, self.now);
                 self.record(result);
             },
+            doTick(seconds: u64) => self.now += seconds,
         })
     }
 }
 
-#[quint_run(spec = "spec/inventory_test.qnt", main = "inventoryTest")]
+// 期限のちょうどの境界は、取り置き直後に TTL 進めて操作する手順でしか現れない。既定の 100 本では届かない回がある
+#[quint_run(
+    spec = "spec/inventory_test.qnt",
+    main = "inventoryTest",
+    max_samples = 400
+)]
 fn simulation() -> impl Driver {
     InventoryDriver::default()
 }
