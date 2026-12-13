@@ -6,7 +6,7 @@ use axum::{
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use stock_reservation_api::http;
+use stock_reservation_api::api::{self, AppState};
 use tower::ServiceExt;
 
 pub const ADMIN: &str = "admin-token";
@@ -31,7 +31,7 @@ pub async fn app(pool: PgPool) -> Router {
     .await
     .unwrap();
 
-    http::router(pool)
+    api::router(AppState::new(pool))
 }
 
 /// 管理者として送る。入荷も取り置きもできるので、認証が主題でないテストはこれを使う
