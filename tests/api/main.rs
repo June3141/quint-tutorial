@@ -7,4 +7,5 @@ mod concurrency;
 mod expiry;
 mod products;
 mod reservations;
+mod shutdown;
 mod users;

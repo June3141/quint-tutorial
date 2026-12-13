@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use axum::{
     Router,
     body::Body,
@@ -113,4 +115,32 @@ pub async fn reserve_as(app: &Router, token: &str, quantity: u64) -> u64 {
     .await;
     assert_eq!(status, StatusCode::CREATED, "reserve {quantity}: {body}");
     body["id"].as_u64().unwrap()
+}
+
+/// テーブルのロックを待っている文が現れるまで待つ。現れないまま 5 秒たったら失敗にする。
+/// テストは並行に走るので、ほかのテストの DB で待っている文は数えない
+pub async fn wait_until_blocked_on_lock(pool: &PgPool, table: &str) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let (waiting,): (bool,) = sqlx::query_as(
+            "SELECT EXISTS (
+                 SELECT 1 FROM pg_stat_activity
+                 WHERE datname = current_database()
+                   AND wait_event_type = 'Lock'
+                   AND query LIKE '%FROM ' || $1 || '%'
+             )",
+        )
+        .bind(table)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        if waiting {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "no query waited for the lock on {table}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
