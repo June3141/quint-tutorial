@@ -1,6 +1,7 @@
 use axum::http::StatusCode;
 use serde_json::json;
 use sqlx::PgPool;
+use stock_reservation_api::domain::user::TOKEN_TTL;
 
 use crate::client::{ADMIN, ALICE, BOB, app, reserve_as, restock, send, send_as};
 
@@ -211,5 +212,73 @@ async fn admin_cannot_delete_self(pool: PgPool) {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(body["code"], "CannotDeleteSelf");
     let (status, _) = send_as(&app, Some(ADMIN), "GET", "/products/apple", None).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+async fn db_now(pool: &PgPool) -> i64 {
+    sqlx::query_scalar("SELECT extract(epoch FROM clock_timestamp())::bigint")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+async fn set_token_expiry(pool: &PgPool, id: &str, seconds_from_now: i64) {
+    sqlx::query(
+        "UPDATE users SET token_expires_at = extract(epoch FROM clock_timestamp())::bigint + $2 WHERE id = $1",
+    )
+    .bind(id)
+    .bind(seconds_from_now)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+#[sqlx::test]
+async fn issued_token_expires_after_ttl(pool: PgPool) {
+    let app = app(pool.clone()).await;
+
+    let before = db_now(&pool).await;
+    let (status, body) = send(&app, "POST", "/users", Some(json!({ "id": "carol" }))).await;
+    let after = db_now(&pool).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let expires_at = body["expires_at"].as_i64().expect("expires_at is a number");
+    let ttl = TOKEN_TTL as i64;
+    assert!(
+        (before + ttl..=after + ttl).contains(&expires_at),
+        "expires_at {expires_at} is not {ttl} seconds after issue"
+    );
+}
+
+#[sqlx::test]
+async fn expired_token_is_unauthorized(pool: PgPool) {
+    let app = app(pool.clone()).await;
+    set_token_expiry(&pool, "alice", -1).await;
+
+    let (status, _) = send_as(&app, Some(ALICE), "GET", "/products/apple", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+// 期限の判定を狭めると、まだ使えるトークンを拒んでしまう
+#[sqlx::test]
+async fn token_works_until_expiry(pool: PgPool) {
+    let app = app(pool.clone()).await;
+    set_token_expiry(&pool, "alice", 5).await;
+
+    let (status, _) = send_as(&app, Some(ALICE), "GET", "/products/apple", None).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+// 期限が切れた本人は自分では再発行できないので、管理者が発行し直す
+#[sqlx::test]
+async fn reissue_renews_expired_token(pool: PgPool) {
+    let app = app(pool.clone()).await;
+    set_token_expiry(&pool, "alice", -1).await;
+
+    let (status, body) = send(&app, "POST", "/users/alice/token", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["expires_at"].as_i64().expect("expires_at is a number") > db_now(&pool).await);
+    let token = body["token"].as_str().expect("token is a string");
+
+    let (status, _) = send_as(&app, Some(token), "GET", "/products/apple", None).await;
     assert_eq!(status, StatusCode::OK);
 }
