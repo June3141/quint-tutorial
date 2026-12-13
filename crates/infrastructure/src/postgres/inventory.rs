@@ -48,10 +48,14 @@ impl InventoryTx for PgInventoryTx {
     ///
     /// 時刻はロックの後に読む。ロック前の時刻や `now()` (トランザクション開始時刻) では、ロックを待つ間に期限が過ぎても
     /// 古い時刻のまま確定でき、期限切れとして他の人に渡った在庫を二重に使う。
-    // shortcut: 商品の取り置きを毎回すべて読むので、件数に比例して遅くなる。取り置きが数万件を超えたら、
-    // 販売可能数を集計クエリで求め、対象の取り置き 1 行だけを読む形に変える
-    async fn lock(&mut self, product: &str) -> Result<LockedInventory, RepositoryError> {
-        self.lock_with_next_id(product, 0).await
+    // shortcut: 期限内の取り置きは毎回すべて読むので、同じ商品の取り置き中の件数に比例して遅くなる。
+    // 1 商品で数万件が同時に取り置き中になるなら、販売可能数を集計クエリで求める形に変える
+    async fn lock(
+        &mut self,
+        product: &str,
+        target: Option<u64>,
+    ) -> Result<LockedInventory, RepositoryError> {
+        self.lock_with_next_id(product, target, 0).await
     }
 
     /// 行がない商品はロックできないが、それでよい。取り置きは販売可能数 0 で拒否され、行を作るのは入荷だけなので
@@ -72,7 +76,7 @@ impl InventoryTx for PgInventoryTx {
             .fetch_one(&mut *self.tx)
             .await
             .map_err(unavailable)?;
-        self.lock_with_next_id(product, next_id as u64).await
+        self.lock_with_next_id(product, None, next_id as u64).await
     }
 
     /// 入荷の前に商品の行を作り、`lock` でロックできるようにする。
@@ -156,6 +160,7 @@ impl PgInventoryTx {
     async fn lock_with_next_id(
         &mut self,
         product: &str,
+        target: Option<u64>,
         next_id: u64,
     ) -> Result<LockedInventory, RepositoryError> {
         let stock = sqlx::query_file_scalar!("sql/lock_product.sql", product)
@@ -170,7 +175,7 @@ impl PgInventoryTx {
             .await
             .map_err(unavailable)?;
 
-        let reservations = reservations_of(&mut self.tx, product).await?;
+        let reservations = reservations_of(&mut self.tx, product, now, target).await?;
 
         Ok(LockedInventory {
             inventory: Inventory::restore(stock, reservations, next_id),
@@ -189,11 +194,18 @@ pub(super) fn stock_entry(product: &str, stock: Option<i64>) -> BTreeMap<String,
 pub(super) async fn reservations_of(
     conn: &mut PgConnection,
     product: &str,
+    now: i64,
+    target: Option<u64>,
 ) -> Result<BTreeMap<u64, Reservation>, RepositoryError> {
-    let rows = sqlx::query_file!("sql/reservations_of_product.sql", product)
-        .fetch_all(&mut *conn)
-        .await
-        .map_err(unavailable)?;
+    let rows = sqlx::query_file!(
+        "sql/reservations_of_product.sql",
+        product,
+        now,
+        target.map(|id| id as i64)
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(unavailable)?;
 
     rows.into_iter()
         .map(|row| {
