@@ -14,7 +14,6 @@ impl UserService {
         Self { pool }
     }
 
-    /// トークンに当たる利用者を引く。見つからなければ `None`
     pub async fn authenticate(&self, token: &str) -> Result<Option<User>, ServiceError> {
         Ok(UserRepository::new(&self.pool).find_by_token(token).await?)
     }

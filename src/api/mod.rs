@@ -1,5 +1,3 @@
-//! API 層。HTTP のリクエストをユースケースの呼び出しに変え、結果を JSON と状態コードに戻す。
-//! 規則の判断はしない。経路は話題ごとに `routes` の下へ分ける
 mod error;
 mod extract;
 mod routes;

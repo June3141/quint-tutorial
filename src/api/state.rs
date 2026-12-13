@@ -4,7 +4,6 @@ use sqlx::PgPool;
 use crate::services::inventory::InventoryService;
 use crate::services::users::UserService;
 
-/// ハンドラが受け取る共有状態。ハンドラは `State<InventoryService>` のように、必要なサービスだけを引く
 #[derive(Clone)]
 pub struct AppState {
     inventory: InventoryService,

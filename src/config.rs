@@ -2,7 +2,6 @@ use std::net::SocketAddr;
 
 use thiserror::Error;
 
-/// 環境変数から読む設定。起動時に一度だけ読み、足りなければ起動を止める
 #[derive(Debug, Clone)]
 pub struct Config {
     pub database_url: String,

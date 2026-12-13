@@ -12,7 +12,6 @@ impl<'p> UserRepository<'p> {
         Self { pool }
     }
 
-    /// トークンから利用者 ID と管理者かどうかを引く。DB にはトークンの SHA-256 しかないので、照合も DB 側でハッシュして行う
     pub async fn find_by_token(&self, token: &str) -> Result<Option<User>, sqlx::Error> {
         let row: Option<(String, bool)> = sqlx::query_as(
             "SELECT id, admin FROM users WHERE token_hash = sha256(convert_to($1, 'UTF8'))",
