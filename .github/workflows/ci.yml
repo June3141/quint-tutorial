@@ -49,6 +49,10 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
+      # task sqlx:check が使う。rust-cache が ~/.cargo/bin も保存するので、2 回目からは入れ直さない
+      - name: Install sqlx-cli
+        run: cargo install sqlx-cli@0.9.1 --locked --no-default-features --features postgres,rustls
+
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
