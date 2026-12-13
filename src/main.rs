@@ -5,9 +5,30 @@ use stock_reservation_api::infrastructure::database;
 use stock_reservation_api::telemetry;
 use tower_http::trace::TraceLayer;
 
+const USAGE: &str = "usage: stock-reservation-api [create-admin <id>]";
+
+enum Command {
+    Serve,
+    CreateAdmin(String),
+}
+
+fn parse_args() -> Option<Command> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.as_slice() {
+        [] => Some(Command::Serve),
+        [command, id] if command == "create-admin" => Some(Command::CreateAdmin(id.clone())),
+        _ => None,
+    }
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     telemetry::init();
+
+    let Some(command) = parse_args() else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
 
     let config = match Config::from_env() {
         Ok(config) => config,
@@ -25,6 +46,23 @@ async fn main() -> ExitCode {
         }
     };
 
+    let Command::CreateAdmin(id) = command else {
+        return serve(config, pool).await;
+    };
+    match stock_reservation_api::create_admin(pool, id).await {
+        Ok(issued) => {
+            println!("token: {}", issued.token);
+            println!("expires_at: {}", issued.expires_at);
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("failed to create the admin: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn serve(config: Config, pool: sqlx::PgPool) -> ExitCode {
     let listener = match tokio::net::TcpListener::bind(config.bind_addr).await {
         Ok(listener) => listener,
         Err(error) => {

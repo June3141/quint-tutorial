@@ -17,7 +17,7 @@ impl<R: UserRepository> UserService<R> {
     }
 
     /// 管理者だけが利用者を登録できる。トークンは登録時の戻り値でだけ渡す。
-    /// DB にはハッシュしかないので、失くしたら登録し直すしかない
+    /// DB にはハッシュしかないので、失くしたら再発行する
     pub async fn register(
         &self,
         actor: &User,
@@ -25,8 +25,17 @@ impl<R: UserRepository> UserService<R> {
         role: Role,
     ) -> Result<IssuedToken, ServiceError> {
         require_admin(actor)?;
-        let id = UserId::parse(id)?;
+        self.insert(id, role).await
+    }
 
+    /// 認証を通さずに管理者を作る。利用者が 1 人もいない DB で、最初の管理者を作るために使う。
+    /// HTTP からは呼ばないこと。DB に接続できる運用者だけが使える入口 (サーバーの create-admin) に限る
+    pub async fn create_admin(&self, id: String) -> Result<IssuedToken, ServiceError> {
+        self.insert(id, Role::Admin).await
+    }
+
+    async fn insert(&self, id: String, role: Role) -> Result<IssuedToken, ServiceError> {
+        let id = UserId::parse(id)?;
         match self.users.register(&id, role, TOKEN_TTL).await {
             Err(RepositoryError::Conflict) => Err(UserError::AlreadyExists.into()),
             result => Ok(result?),

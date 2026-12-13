@@ -2,6 +2,7 @@ mod client;
 
 mod auth;
 mod batch;
+mod bootstrap;
 mod concurrency;
 mod expiry;
 mod products;
