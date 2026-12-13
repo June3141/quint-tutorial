@@ -1,3 +1,5 @@
+use crate::user::UserId;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
     Reserved,
@@ -7,7 +9,7 @@ pub enum Status {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reservation {
-    pub owner: String,
+    pub owner: UserId,
     pub product: String,
     pub quantity: u64,
     pub status: Status,

@@ -4,6 +4,7 @@ use sqlx::{PgPool, Postgres, Transaction};
 
 use super::unavailable;
 use stock_reservation_domain::inventory::{Inventory, Reservation, Status};
+use stock_reservation_domain::user::UserId;
 use stock_reservation_services::ports::{
     InventoryTx, InventoryUnitOfWork, LockedInventory, RepositoryError,
 };
@@ -112,7 +113,7 @@ impl InventoryTx for PgInventoryTx {
         sqlx::query_file!(
             "sql/insert_reservation.sql",
             id as i64,
-            reservation.owner,
+            reservation.owner.as_str(),
             reservation.product,
             reservation.quantity as i64,
             status_text(reservation.status),
@@ -180,7 +181,7 @@ impl PgInventoryTx {
                 Ok((
                     row.id as u64,
                     Reservation {
-                        owner: row.owner,
+                        owner: UserId::restore(row.owner),
                         product: row.product,
                         quantity: row.quantity as u64,
                         status,

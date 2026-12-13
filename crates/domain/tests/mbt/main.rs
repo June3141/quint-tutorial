@@ -2,6 +2,7 @@ mod spec;
 
 use quint_connect::{Driver, Result, State, Step, quint_run, switch};
 use stock_reservation_domain::inventory::{Inventory, InventoryError, Reservation, Status};
+use stock_reservation_domain::user::UserId;
 
 #[derive(Default)]
 struct InventoryDriver {
@@ -39,7 +40,7 @@ impl From<Status> for spec::Status {
 impl From<&Reservation> for spec::Reservation {
     fn from(reservation: &Reservation) -> Self {
         Self {
-            owner: reservation.owner.clone(),
+            owner: reservation.owner.as_str().to_owned(),
             product: reservation.product.clone(),
             quantity: reservation.quantity,
             status: spec::Status::from(reservation.status),
@@ -77,15 +78,15 @@ impl Driver for InventoryDriver {
                 self.record(result);
             },
             doReserve(user: String, product: String, quantity) => {
-                let result = self.inventory.reserve(&user, &product, quantity, self.now);
+                let result = self.inventory.reserve(&UserId::restore(user), &product, quantity, self.now);
                 self.record(result);
             },
             doConfirm(user: String, id) => {
-                let result = self.inventory.confirm(&user, id, self.now);
+                let result = self.inventory.confirm(&UserId::restore(user), id, self.now);
                 self.record(result);
             },
             doCancel(user: String, id) => {
-                let result = self.inventory.cancel(&user, id, self.now);
+                let result = self.inventory.cancel(&UserId::restore(user), id, self.now);
                 self.record(result);
             },
             doTick(seconds: u64) => self.now += seconds,
