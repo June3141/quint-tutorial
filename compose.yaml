@@ -9,10 +9,24 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-stock_reservation}
     # 0.0.0.0 に公開すると同じ LAN から既知のパスワードで入れてしまう
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     healthcheck:
       # $$ でコンテナ内の環境変数として展開し、上で決めた値と食い違わないようにする
       test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 2s
       timeout: 5s
       retries: 15
+
+  # 既定の docker compose up では起動しない。テストは DB だけを使うので、task app:up で起動する
+  app:
+    profiles: [app]
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # パスワードに URL で特別な意味を持つ文字を使うなら、パーセントエンコードしておく
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-stock_reservation}
+    # コンテナ側の 3000 は Dockerfile の BIND_ADDR とそろえる
+    ports:
+      - "127.0.0.1:${APP_PORT:-3000}:3000"

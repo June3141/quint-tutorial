@@ -79,3 +79,11 @@ jobs:
           checksum: 82ed42072d958476ee5da1619366bcc6bff06cc567eb1403e83be3b03a21dd03
 
       - run: task ci
+
+  # Dockerfile と .sqlx が古くなってビルドできなくなっていないかを確かめる。ci とは別に並行で走らせる
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - run: docker build .

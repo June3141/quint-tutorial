@@ -19,6 +19,7 @@
 | `crates/http/` | axum による HTTP API。`routes/` にルーティングを話題ごとに置き、`error.rs` で状態コードと本文を決める |
 | `src/` | 各層をつないで起動するサーバー。`lib.rs` の `app` が PostgreSQL の実装を選ぶ。`config.rs` は環境変数の設定で、`DATABASE_URL` は必須、`BIND_ADDR` は省略時 `0.0.0.0:3000` |
 | `migrations/` | DB のテーブル定義 |
+| `Dockerfile` | アプリのイメージ。ビルド中は DB がないので、`.sqlx/` の型情報で SQL のマクロを展開する |
 | `tests/api/` | HTTP 越しの API テスト |
 
 各 spec の検査用モジュールは、同じ名前に `_test` を付けたファイルにあります。
@@ -39,13 +40,15 @@ PostgreSQL の実装をつなぐのは、サーバーの `src/lib.rs` の `app` 
 ## 使い方
 
 ```bash
-cp .env.sample .env  # DB の接続情報を設定。POSTGRES_PASSWORD は必須
+cp .env.sample .env  # DB の接続情報とポートを設定。POSTGRES_PASSWORD は必須
 task db:up    # PostgreSQL を起動
 task ci       # 整形チェック・lint・Quint の検査・Rust のテストをまとめて実行
 task quint    # Quint の仕様だけを検査
 task test     # Rust のテストを実行 (MBT は内部で quint を呼ぶ)
-task run      # .env を読んで localhost:3000 で API サーバーを起動。ログは RUST_LOG で絞れる
+task run      # .env を読んで API サーバーを起動。待ち受け先は BIND_ADDR (既定 0.0.0.0:3000)、ログは RUST_LOG で絞れる
 task sqlx:prepare  # SQL を変えたら実行し、.sqlx の変更もコミットする
+task app:up   # アプリをコンテナでビルドし、PostgreSQL と一緒に localhost の APP_PORT (既定 3000) で起動する
+task app:down # アプリと PostgreSQL のコンテナを止める
 ```
 
 SQL は sqlx の `query_file!` 系のマクロで読み込み、コンパイル時に DB のスキーマと照合します。
