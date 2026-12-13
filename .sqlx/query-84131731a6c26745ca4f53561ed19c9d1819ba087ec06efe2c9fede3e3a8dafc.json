@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- 発行の仕方は register_user.sql と同じ。古いハッシュを上書きするので、古いトークンはこの時点で使えなくなる\nWITH issued AS (\n    SELECT replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '') AS token\n)\nUPDATE users\nSET token_hash = sha256(convert_to(issued.token, 'UTF8'))\nFROM issued\nWHERE id = $1\n  AND deleted_at IS NULL\nRETURNING issued.token AS \"token!\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "token!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "84131731a6c26745ca4f53561ed19c9d1819ba087ec06efe2c9fede3e3a8dafc"
+}

@@ -47,6 +47,14 @@ impl IntoResponse for ApiError {
             ServiceError::User(UserError::AlreadyExists) => {
                 coded_error(StatusCode::CONFLICT, "UserExists", error.to_string())
             }
+            ServiceError::User(UserError::NotFound) => {
+                coded_error(StatusCode::NOT_FOUND, "UserNotFound", error.to_string())
+            }
+            ServiceError::User(UserError::CannotDeleteSelf) => coded_error(
+                StatusCode::BAD_REQUEST,
+                "CannotDeleteSelf",
+                error.to_string(),
+            ),
             ServiceError::TooManyItems { .. } => {
                 coded_error(StatusCode::BAD_REQUEST, "TooManyItems", error.to_string())
             }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, admin\nFROM users\nWHERE token_hash = sha256(convert_to($1, 'UTF8'))\n",
+  "query": "SELECT id, admin\nFROM users\nWHERE token_hash = sha256(convert_to($1, 'UTF8'))\n  AND deleted_at IS NULL\n",
   "describe": {
     "columns": [
       {
@@ -36,5 +36,5 @@
       false
     ]
   },
-  "hash": "b50ea51e717280f0bb11da059ee5c236f7c30babfa2a6faf45f041fa9398ecae"
+  "hash": "1b2135704825f61ad9b6a3f9e3bc6c04df25a0cac3b5c981c2ac4e645eed3bb8"
 }

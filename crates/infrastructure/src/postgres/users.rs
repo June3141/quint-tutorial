@@ -36,4 +36,19 @@ impl UserRepository for PgUserRepository {
             .map_err(unavailable)?
             .ok_or(RepositoryError::Conflict)
     }
+
+    async fn reissue_token(&self, id: &UserId) -> Result<Option<String>, RepositoryError> {
+        sqlx::query_file_scalar!("sql/reissue_token.sql", id.as_str())
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(unavailable)
+    }
+
+    async fn delete(&self, id: &UserId) -> Result<bool, RepositoryError> {
+        let result = sqlx::query_file!("sql/delete_user.sql", id.as_str())
+            .execute(&self.pool)
+            .await
+            .map_err(unavailable)?;
+        Ok(result.rows_affected() == 1)
+    }
 }
