@@ -7,7 +7,8 @@ use std::sync::{Arc, Mutex};
 use stock_reservation_domain::inventory::{Inventory, Reservation};
 use stock_reservation_domain::user::{Role, User, UserId};
 use stock_reservation_services::ports::{
-    InventoryTx, InventoryUnitOfWork, LockedInventory, RepositoryError, UserRepository,
+    InventoryReader, InventorySnapshot, InventoryTx, InventoryUnitOfWork, LockedInventory,
+    RepositoryError, UserRepository,
 };
 
 #[derive(Clone, Default)]
@@ -139,6 +140,48 @@ impl InventoryTx for FakeTx {
     async fn commit(self) -> Result<(), RepositoryError> {
         *self.committed.lock().unwrap() = self.working;
         Ok(())
+    }
+}
+
+impl InventoryReader for FakeInventory {
+    async fn product(&self, product: &str) -> Result<InventorySnapshot, RepositoryError> {
+        Ok(self.snapshot(product))
+    }
+
+    async fn product_of_reservation(
+        &self,
+        id: u64,
+    ) -> Result<Option<InventorySnapshot>, RepositoryError> {
+        let product = self
+            .store
+            .lock()
+            .unwrap()
+            .reservations
+            .get(&id)
+            .map(|reservation| reservation.product.clone());
+        Ok(product.map(|product| self.snapshot(&product)))
+    }
+}
+
+impl FakeInventory {
+    fn snapshot(&self, product: &str) -> InventorySnapshot {
+        let store = self.store.lock().unwrap();
+        let stock = store
+            .stock
+            .get_key_value(product)
+            .map(|(product, stock)| (product.clone(), *stock))
+            .into_iter()
+            .collect();
+        let reservations = store
+            .reservations
+            .iter()
+            .filter(|(_, reservation)| reservation.product == product)
+            .map(|(id, reservation)| (*id, reservation.clone()))
+            .collect();
+        InventorySnapshot {
+            inventory: Inventory::restore(stock, reservations, 0),
+            now: self.now.load(Ordering::SeqCst),
+        }
     }
 }
 

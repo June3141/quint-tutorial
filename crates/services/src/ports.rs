@@ -81,6 +81,29 @@ pub trait InventoryTx: Send {
     fn commit(self) -> impl Future<Output = Result<(), RepositoryError>> + Send;
 }
 
+/// ある時点の在庫と取り置きと、その時点の時刻
+#[derive(Debug)]
+pub struct InventorySnapshot {
+    pub inventory: Inventory,
+    pub now: u64,
+}
+
+/// 在庫の照会。ロックを取らないので、書く処理を待たず、書く処理も待たせない。
+/// 1 回の呼び出しで読むデータは、すべて同じ時点のものであること。
+/// 在庫と取り置きを別の時点で読むと、間に入った確定の分だけ販売可能数がずれる
+pub trait InventoryReader: Clone + Send + Sync + 'static {
+    fn product(
+        &self,
+        product: &str,
+    ) -> impl Future<Output = Result<InventorySnapshot, RepositoryError>> + Send;
+
+    /// 取り置きの商品の在庫と取り置きを読む。取り置きがなければ `None`
+    fn product_of_reservation(
+        &self,
+        id: u64,
+    ) -> impl Future<Output = Result<Option<InventorySnapshot>, RepositoryError>> + Send;
+}
+
 pub trait UserRepository: Clone + Send + Sync + 'static {
     fn find_by_token(
         &self,

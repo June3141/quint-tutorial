@@ -13,14 +13,15 @@ use axum::Router;
 use sqlx::PgPool;
 
 use http::AppState;
-use infrastructure::postgres::{PgInventoryUnitOfWork, PgUserRepository};
-use services::inventory::InventoryService;
+use infrastructure::postgres::{PgInventoryReader, PgInventoryUnitOfWork, PgUserRepository};
+use services::inventory::{InventoryCommands, InventoryQueries};
 use services::users::UserService;
 
 /// PostgreSQL の実装をつないだアプリを組み立てる。層の実装を選ぶのはここだけ
 pub fn app(pool: PgPool) -> Router {
     http::router(AppState::new(
-        InventoryService::new(PgInventoryUnitOfWork::new(pool.clone())),
+        InventoryCommands::new(PgInventoryUnitOfWork::new(pool.clone())),
+        InventoryQueries::new(PgInventoryReader::new(pool.clone())),
         UserService::new(PgUserRepository::new(pool)),
     ))
 }

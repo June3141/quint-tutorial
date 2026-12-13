@@ -1,17 +1,11 @@
-use super::ServiceError;
-use super::ports::{InventoryTx, InventoryUnitOfWork, LockedInventory};
-use super::users::require_admin;
-use stock_reservation_domain::inventory::{InventoryError, Reservation, Status};
+use crate::ServiceError;
+use crate::ports::{InventoryTx, InventoryUnitOfWork, LockedInventory};
+use crate::users::require_admin;
+use stock_reservation_domain::inventory::InventoryError;
 use stock_reservation_domain::user::User;
 
 /// まとめての取り置きで、1 回に書ける商品の数。超えると 1 つのリクエストが多数の行のロックを長く持ち、他の取り置きを止められる
 pub const MAX_BATCH_ITEMS: usize = 100;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProductStock {
-    pub stock: u64,
-    pub available: u64,
-}
 
 #[derive(Debug, Clone)]
 pub struct ReservationRequest {
@@ -19,53 +13,15 @@ pub struct ReservationRequest {
     pub quantity: u64,
 }
 
-/// 照会した時刻での取り置きの見え方。期限切れはドメインの状態ではなく、時刻で決まる
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReservationState {
-    Reserved,
-    Confirmed,
-    Cancelled,
-    Expired,
-}
-
-impl ReservationState {
-    fn of(reservation: &Reservation, now: u64) -> Self {
-        match reservation.status {
-            Status::Reserved if !reservation.is_active(now) => Self::Expired,
-            Status::Reserved => Self::Reserved,
-            Status::Confirmed => Self::Confirmed,
-            Status::Cancelled => Self::Cancelled,
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct ReservationView {
-    pub id: u64,
-    pub product: String,
-    pub quantity: u64,
-    pub state: ReservationState,
-}
-
+/// 在庫を変える操作。商品の行をロックし、1 つの操作を 1 つのトランザクションにまとめる
 #[derive(Clone)]
-pub struct InventoryService<U> {
+pub struct InventoryCommands<U> {
     unit_of_work: U,
 }
 
-impl<U: InventoryUnitOfWork> InventoryService<U> {
+impl<U: InventoryUnitOfWork> InventoryCommands<U> {
     pub fn new(unit_of_work: U) -> Self {
         Self { unit_of_work }
-    }
-
-    /// 入荷したことのない商品も在庫 0 として返す。spec が在庫のない商品を在庫 0 と扱うのに合わせる
-    pub async fn product(&self, product: &str) -> Result<ProductStock, ServiceError> {
-        let mut tx = self.unit_of_work.begin().await?;
-        let locked = tx.lock(product).await?;
-
-        Ok(ProductStock {
-            stock: locked.inventory.stock_of(product),
-            available: locked.inventory.available(product, locked.now),
-        })
     }
 
     pub async fn restock(
@@ -129,23 +85,6 @@ impl<U: InventoryUnitOfWork> InventoryService<U> {
         }
         tx.commit().await?;
         Ok(ids)
-    }
-
-    pub async fn reservation(
-        &self,
-        actor: &User,
-        id: u64,
-    ) -> Result<ReservationView, ServiceError> {
-        let mut tx = self.unit_of_work.begin().await?;
-        let locked = lock_reservation_product(&mut tx, id).await?;
-
-        let reservation = locked.inventory.reservation(&actor.id, id)?;
-        Ok(ReservationView {
-            id,
-            product: reservation.product.clone(),
-            quantity: reservation.quantity,
-            state: ReservationState::of(reservation, locked.now),
-        })
     }
 
     pub async fn confirm(&self, actor: &User, id: u64) -> Result<(), ServiceError> {

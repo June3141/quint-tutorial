@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
 use super::unavailable;
 use stock_reservation_domain::inventory::{Inventory, Reservation, Status};
@@ -42,7 +42,6 @@ impl InventoryTx for PgInventoryTx {
     }
 
     /// 商品の行をロックしてから、在庫と取り置きを読む。同じ商品への操作はここで直列化され、別の商品とは並行に走る。
-    /// 読み取りだけの操作もこれを使う。ロックなしでは在庫と取り置きを別の時点で読み、販売可能数がずれる。
     /// 取り置きはロックの後に読むこと。READ COMMITTED では、ロックを待った後の文から前の持ち主のコミットが見える。
     ///
     /// FOR UPDATE にすると、取り置きの外部キーの確認とも競合し、別の取り置きの書き込みまで待たせる。
@@ -154,10 +153,7 @@ impl PgInventoryTx {
             .fetch_optional(&mut *self.tx)
             .await
             .map_err(unavailable)?;
-        let stock = stock
-            .map(|stock| (product.to_owned(), stock as u64))
-            .into_iter()
-            .collect();
+        let stock = stock_entry(product, stock);
 
         // 行のロックを取った後の文で読む。上の SELECT の列に混ぜると、ロックを待つ前に評価されることがある
         let now = sqlx::query_file_scalar!("sql/current_time.sql")
@@ -165,38 +161,49 @@ impl PgInventoryTx {
             .await
             .map_err(unavailable)?;
 
-        let rows = sqlx::query_file!("sql/reservations_of_product.sql", product)
-            .fetch_all(&mut *self.tx)
-            .await
-            .map_err(unavailable)?;
-
-        let reservations = rows
-            .into_iter()
-            .map(|row| {
-                let status = status_from_text(&row.status).ok_or_else(|| {
-                    sqlx::Error::Decode(
-                        format!("unknown reservation status: {}", row.status).into(),
-                    )
-                })?;
-                Ok((
-                    row.id as u64,
-                    Reservation {
-                        owner: UserId::restore(row.owner),
-                        product: row.product,
-                        quantity: row.quantity as u64,
-                        status,
-                        expires_at: row.expires_at as u64,
-                    },
-                ))
-            })
-            .collect::<Result<BTreeMap<_, _>, sqlx::Error>>()
-            .map_err(unavailable)?;
+        let reservations = reservations_of(&mut self.tx, product).await?;
 
         Ok(LockedInventory {
             inventory: Inventory::restore(stock, reservations, next_id),
             now: now as u64,
         })
     }
+}
+
+pub(super) fn stock_entry(product: &str, stock: Option<i64>) -> BTreeMap<String, u64> {
+    stock
+        .map(|stock| (product.to_owned(), stock as u64))
+        .into_iter()
+        .collect()
+}
+
+pub(super) async fn reservations_of(
+    conn: &mut PgConnection,
+    product: &str,
+) -> Result<BTreeMap<u64, Reservation>, RepositoryError> {
+    let rows = sqlx::query_file!("sql/reservations_of_product.sql", product)
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(unavailable)?;
+
+    rows.into_iter()
+        .map(|row| {
+            let status = status_from_text(&row.status).ok_or_else(|| {
+                sqlx::Error::Decode(format!("unknown reservation status: {}", row.status).into())
+            })?;
+            Ok((
+                row.id as u64,
+                Reservation {
+                    owner: UserId::restore(row.owner),
+                    product: row.product,
+                    quantity: row.quantity as u64,
+                    status,
+                    expires_at: row.expires_at as u64,
+                },
+            ))
+        })
+        .collect::<Result<_, sqlx::Error>>()
+        .map_err(unavailable)
 }
 
 // 読み書きの対応はこの 2 つで閉じる。綴りを変えるときは両方と、既存の行のマイグレーションをそろえる

@@ -9,15 +9,16 @@ use serde::{Deserialize, Serialize};
 use crate::extract::{CurrentUser, JsonBody, PathParam};
 use crate::{ApiError, AppState};
 use stock_reservation_services::inventory::{
-    InventoryService, ReservationRequest, ReservationState,
+    InventoryCommands, InventoryQueries, ReservationRequest, ReservationState,
 };
-use stock_reservation_services::ports::{InventoryUnitOfWork, UserRepository};
+use stock_reservation_services::ports::{InventoryReader, InventoryUnitOfWork, UserRepository};
 
-pub fn router<I: InventoryUnitOfWork, U: UserRepository>() -> Router<AppState<I, U>> {
+pub fn router<I: InventoryUnitOfWork, R: InventoryReader, U: UserRepository>()
+-> Router<AppState<I, R, U>> {
     Router::new()
         .route("/reservations", post(reserve::<I>))
         .route("/reservations/batch", post(reserve_batch::<I>))
-        .route("/reservations/{id}", get(get_reservation::<I>))
+        .route("/reservations/{id}", get(get_reservation::<R>))
         .route("/reservations/{id}/confirm", post(confirm::<I>))
         .route("/reservations/{id}/cancel", post(cancel::<I>))
 }
@@ -44,7 +45,7 @@ struct ReserveResponse {
 
 async fn reserve<I: InventoryUnitOfWork>(
     CurrentUser(actor): CurrentUser,
-    State(inventory): State<InventoryService<I>>,
+    State(inventory): State<InventoryCommands<I>>,
     JsonBody(request): JsonBody<ReserveRequest>,
 ) -> Result<(StatusCode, Json<ReserveResponse>), ApiError> {
     let id = inventory.reserve(&actor, &request.into()).await?;
@@ -64,7 +65,7 @@ struct BatchReserveResponse {
 
 async fn reserve_batch<I: InventoryUnitOfWork>(
     CurrentUser(actor): CurrentUser,
-    State(inventory): State<InventoryService<I>>,
+    State(inventory): State<InventoryCommands<I>>,
     JsonBody(request): JsonBody<BatchReserveRequest>,
 ) -> Result<(StatusCode, Json<BatchReserveResponse>), ApiError> {
     let requests: Vec<ReservationRequest> = request.items.into_iter().map(Into::into).collect();
@@ -101,9 +102,9 @@ impl From<ReservationState> for ReservationStatus {
     }
 }
 
-async fn get_reservation<I: InventoryUnitOfWork>(
+async fn get_reservation<R: InventoryReader>(
     CurrentUser(actor): CurrentUser,
-    State(inventory): State<InventoryService<I>>,
+    State(inventory): State<InventoryQueries<R>>,
     PathParam(id): PathParam<u64>,
 ) -> Result<Json<ReservationResponse>, ApiError> {
     let reservation = inventory.reservation(&actor, id).await?;
@@ -118,7 +119,7 @@ async fn get_reservation<I: InventoryUnitOfWork>(
 
 async fn confirm<I: InventoryUnitOfWork>(
     CurrentUser(actor): CurrentUser,
-    State(inventory): State<InventoryService<I>>,
+    State(inventory): State<InventoryCommands<I>>,
     PathParam(id): PathParam<u64>,
 ) -> Result<StatusCode, ApiError> {
     inventory.confirm(&actor, id).await?;
@@ -127,7 +128,7 @@ async fn confirm<I: InventoryUnitOfWork>(
 
 async fn cancel<I: InventoryUnitOfWork>(
     CurrentUser(actor): CurrentUser,
-    State(inventory): State<InventoryService<I>>,
+    State(inventory): State<InventoryCommands<I>>,
     PathParam(id): PathParam<u64>,
 ) -> Result<StatusCode, ApiError> {
     inventory.cancel(&actor, id).await?;

@@ -312,3 +312,103 @@ async fn concurrent_first_restocks_of_new_product_keep_every_update(pool: PgPool
         assert_eq!(body, json!({"stock": 2, "available": 2}), "new-{product}");
     }
 }
+
+// 照会は書く処理とロックを取り合わない。書きかけのトランザクションがあっても待たずに、コミット済みの値を返す
+#[sqlx::test]
+async fn reads_do_not_wait_for_product_lock(pool: PgPool) {
+    let app = app(pool.clone()).await;
+    restock(&app, 3).await;
+    let id = reserve(&app, 1).await;
+
+    let mut writer = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM products WHERE id = 'apple' FOR NO KEY UPDATE")
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE products SET stock = 100 WHERE id = 'apple'")
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+
+    let (status, body) = tokio::time::timeout(
+        Duration::from_secs(5),
+        send(&app, "GET", "/products/apple", None),
+    )
+    .await
+    .expect("product read waited for the lock");
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({ "stock": 3, "available": 2 }));
+
+    let (status, body) = tokio::time::timeout(
+        Duration::from_secs(5),
+        send(&app, "GET", &format!("/reservations/{id}"), None),
+    )
+    .await
+    .expect("reservation read waited for the lock");
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "reserved");
+
+    writer.rollback().await.unwrap();
+}
+
+// 照会は在庫と取り置きを別の文で読む。その間に確定が割り込んでも、両方を同じ時点で読むことを確かめる。
+// 取り置きのテーブルを排他ロックして、照会を「在庫を読んだ後、取り置きを読む前」で止め、その間に確定と同じ書き込みをコミットする。
+// 文ごとに時点が変わる読み方では、確定前の在庫と確定後の取り置きが混ざり、販売可能数が 1 多く見える
+#[sqlx::test]
+async fn product_read_sees_stock_and_reservations_at_same_point(pool: PgPool) {
+    let app = app(pool.clone()).await;
+    restock(&app, 3).await;
+    let id = reserve(&app, 1).await;
+
+    let mut writer = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE reservations IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+
+    let read = tokio::spawn({
+        let app = app.clone();
+        async move { send(&app, "GET", "/products/apple", None).await }
+    });
+    wait_until_blocked_on_lock(&pool, "reservations").await;
+
+    sqlx::query("UPDATE products SET stock = stock - 1 WHERE id = 'apple'")
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE reservations SET status = 'confirmed' WHERE id = $1")
+        .bind(id as i64)
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+    writer.commit().await.unwrap();
+
+    let (status, body) = read.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({ "stock": 3, "available": 2 }));
+}
+
+/// テーブルのロックを待っている文が現れるまで待つ。現れないまま 5 秒たったら失敗にする
+async fn wait_until_blocked_on_lock(pool: &PgPool, table: &str) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let (waiting,): (bool,) = sqlx::query_as(
+            "SELECT EXISTS (
+                 SELECT 1 FROM pg_stat_activity
+                 WHERE wait_event_type = 'Lock' AND query LIKE '%FROM ' || $1 || '%'
+             )",
+        )
+        .bind(table)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        if waiting {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "no query waited for the lock on {table}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
