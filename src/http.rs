@@ -44,6 +44,7 @@ impl IntoResponse for InventoryError {
             InventoryError::StockLimitExceeded { .. } => {
                 (StatusCode::CONFLICT, "StockLimitExceeded")
             }
+            InventoryError::Expired { .. } => (StatusCode::CONFLICT, "Expired"),
         };
 
         coded_error(status, code, self.to_string())
@@ -210,11 +211,11 @@ async fn get_product(
     PathParam(product): PathParam<String>,
 ) -> Result<Json<ProductResponse>, ApiError> {
     let mut tx = pool.begin().await?;
-    let inventory = db::load(&mut tx, &product).await?;
+    let (inventory, now) = db::load(&mut tx, &product).await?;
 
     Ok(Json(ProductResponse {
         stock: inventory.stock_of(&product),
-        available: inventory.available(&product),
+        available: inventory.available(&product, now),
     }))
 }
 
@@ -263,7 +264,7 @@ async fn restock(
 
     let mut tx = pool.begin().await?;
     db::ensure_product(&mut tx, &product).await?;
-    let mut inventory = db::load(&mut tx, &product).await?;
+    let (mut inventory, _) = db::load(&mut tx, &product).await?;
 
     inventory.restock(&product, request.quantity)?;
 
@@ -301,8 +302,8 @@ async fn reserve_in(
     user: &str,
     request: &ReserveRequest,
 ) -> Result<u64, ApiError> {
-    let mut inventory = db::load_for_reserve(conn, &request.product).await?;
-    let id = inventory.reserve(user, &request.product, request.quantity)?;
+    let (mut inventory, now) = db::load_for_reserve(conn, &request.product).await?;
+    let id = inventory.reserve(user, &request.product, request.quantity, now)?;
     db::insert_reservation(conn, &inventory, id).await?;
     Ok(id)
 }
@@ -385,7 +386,7 @@ async fn get_reservation(
     PathParam(id): PathParam<u64>,
 ) -> Result<Json<ReservationResponse>, ApiError> {
     let mut tx = pool.begin().await?;
-    let inventory = load_reservation_product(&mut tx, id).await?;
+    let (inventory, _) = load_reservation_product(&mut tx, id).await?;
 
     let reservation = inventory.reservation(&user.id, id)?;
 
@@ -403,9 +404,9 @@ async fn confirm(
     PathParam(id): PathParam<u64>,
 ) -> Result<StatusCode, ApiError> {
     let mut tx = pool.begin().await?;
-    let mut inventory = load_reservation_product(&mut tx, id).await?;
+    let (mut inventory, now) = load_reservation_product(&mut tx, id).await?;
 
-    inventory.confirm(&user.id, id)?;
+    inventory.confirm(&user.id, id, now)?;
 
     let product = &inventory.reservations()[&id].product;
     db::save_stock(&mut tx, &inventory, product).await?;
@@ -421,9 +422,9 @@ async fn cancel(
     PathParam(id): PathParam<u64>,
 ) -> Result<StatusCode, ApiError> {
     let mut tx = pool.begin().await?;
-    let mut inventory = load_reservation_product(&mut tx, id).await?;
+    let (mut inventory, now) = load_reservation_product(&mut tx, id).await?;
 
-    inventory.cancel(&user.id, id)?;
+    inventory.cancel(&user.id, id, now)?;
 
     db::update_reservation_status(&mut tx, &inventory, id).await?;
     tx.commit().await?;
@@ -432,7 +433,10 @@ async fn cancel(
 }
 
 /// 取り置きの商品の行をロックして、その商品の在庫と取り置きを読む。取り置きがなければ、持ち主の確認と同じ NotFound を返す
-async fn load_reservation_product(conn: &mut PgConnection, id: u64) -> Result<Inventory, ApiError> {
+async fn load_reservation_product(
+    conn: &mut PgConnection,
+    id: u64,
+) -> Result<(Inventory, u64), ApiError> {
     let product = db::product_of(conn, id)
         .await?
         .ok_or(InventoryError::NotFound { id })?;

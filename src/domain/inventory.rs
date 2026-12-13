@@ -9,6 +9,9 @@ pub use reservation::{Reservation, Status};
 // 在庫は PostgreSQL の BIGINT (i64) に保存するので、u64 の全域は使えない
 pub const MAX_STOCK: u64 = i64::MAX as u64;
 
+/// 取り置きの有効期間 (秒)。spec の TTL と同じ値にして、MBT で期限の境界を比べる
+pub const RESERVATION_TTL: u64 = 900;
+
 #[derive(Debug, Default)]
 pub struct Inventory {
     // 入荷に成功した商品だけがキーを持つ。キーのない商品の在庫は 0。spec の stock と同じ形にして MBT で比べる
@@ -47,13 +50,12 @@ impl Inventory {
         &self.reservations
     }
 
-    pub fn available(&self, product: &str) -> u64 {
+    /// 期限切れの取り置きは数えない。誰も操作しなくても、期限が来れば販売可能数に戻る
+    pub fn available(&self, product: &str, now: u64) -> u64 {
         let reserved: u64 = self
             .reservations
             .values()
-            .filter(|reservation| {
-                reservation.product == product && reservation.status == Status::Reserved
-            })
+            .filter(|reservation| reservation.product == product && reservation.is_active(now))
             .map(|reservation| reservation.quantity)
             .sum();
 
@@ -82,12 +84,13 @@ impl Inventory {
         user: &str,
         product: &str,
         quantity: u64,
+        now: u64,
     ) -> Result<u64, InventoryError> {
         if quantity == 0 {
             return Err(InventoryError::InvalidQuantity);
         }
 
-        let available = self.available(product);
+        let available = self.available(product, now);
         let id = self.next_id;
 
         if quantity > available {
@@ -104,6 +107,7 @@ impl Inventory {
                 product: product.to_owned(),
                 quantity,
                 status: Status::Reserved,
+                expires_at: now + RESERVATION_TTL,
             },
         );
         self.next_id += 1;
@@ -119,8 +123,14 @@ impl Inventory {
             .ok_or(InventoryError::NotFound { id })
     }
 
-    /// 確定・取り消しの対象を引く。持ち主の確認を状態の確認より先にする。逆にすると、他人の取り置きの状態を NotReserved で漏らす
-    fn reserved_mut(&mut self, user: &str, id: u64) -> Result<&mut Reservation, InventoryError> {
+    /// 確定・取り消しの対象を引く。確認の順番は持ち主、状態、期限で、spec の outcome と合わせる。
+    /// 持ち主を後に回すと、他人の取り置きの状態や期限を NotReserved や Expired で漏らす
+    fn reserved_mut(
+        &mut self,
+        user: &str,
+        id: u64,
+        now: u64,
+    ) -> Result<&mut Reservation, InventoryError> {
         let reservation = self
             .reservations
             .get_mut(&id)
@@ -133,12 +143,15 @@ impl Inventory {
                 status: reservation.status,
             });
         }
+        if now >= reservation.expires_at {
+            return Err(InventoryError::Expired { id });
+        }
 
         Ok(reservation)
     }
 
-    pub fn confirm(&mut self, user: &str, id: u64) -> Result<(), InventoryError> {
-        let reservation = self.reserved_mut(user, id)?;
+    pub fn confirm(&mut self, user: &str, id: u64, now: u64) -> Result<(), InventoryError> {
+        let reservation = self.reserved_mut(user, id, now)?;
         reservation.status = Status::Confirmed;
         let quantity = reservation.quantity;
         let product = reservation.product.clone();
@@ -151,8 +164,8 @@ impl Inventory {
         Ok(())
     }
 
-    pub fn cancel(&mut self, user: &str, id: u64) -> Result<(), InventoryError> {
-        let reservation = self.reserved_mut(user, id)?;
+    pub fn cancel(&mut self, user: &str, id: u64, now: u64) -> Result<(), InventoryError> {
+        let reservation = self.reserved_mut(user, id, now)?;
         reservation.status = Status::Cancelled;
         Ok(())
     }

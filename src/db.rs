@@ -23,9 +23,13 @@ use crate::domain::inventory::{Inventory, Reservation, Status};
 /// 別のトランザクションがこの商品を参照する取り置きを書くのまで待たせる。
 ///
 /// 戻り値の次の取り置き ID は 0 で、取り置きを作らない操作用。取り置きには `load_for_reserve` を使う。
+///
+/// 一緒に返す現在の時刻は、ロックを取った後に DB の時計で読む。期限の判定はすべてこの時刻で行うこと。
+/// ロックの前に読んだ時刻を使うと、ロックを待つ間に期限が過ぎ、別の取り置きが期限切れとして在庫を使った後で、
+/// 古い時刻のまま確定できてしまう。`now()` はトランザクションの開始時刻なので、同じ理由で使えない
 // shortcut: 商品の取り置きを毎回すべて読むので、件数に比例して遅くなる。取り置きが数万件を超えたら、
 // 販売可能数を集計クエリで求め、対象の取り置き 1 行だけを読む形に変える
-pub async fn load(conn: &mut PgConnection, product: &str) -> Result<Inventory, sqlx::Error> {
+pub async fn load(conn: &mut PgConnection, product: &str) -> Result<(Inventory, u64), sqlx::Error> {
     load_with_next_id(conn, product, 0).await
 }
 
@@ -33,7 +37,7 @@ pub async fn load(conn: &mut PgConnection, product: &str) -> Result<Inventory, s
 pub async fn load_for_reserve(
     conn: &mut PgConnection,
     product: &str,
-) -> Result<Inventory, sqlx::Error> {
+) -> Result<(Inventory, u64), sqlx::Error> {
     let (next_id,): (i64,) = sqlx::query_as("SELECT nextval('reservation_ids')")
         .fetch_one(&mut *conn)
         .await?;
@@ -44,7 +48,7 @@ async fn load_with_next_id(
     conn: &mut PgConnection,
     product: &str,
     next_id: u64,
-) -> Result<Inventory, sqlx::Error> {
+) -> Result<(Inventory, u64), sqlx::Error> {
     let stock: Option<(i64,)> =
         sqlx::query_as("SELECT stock FROM products WHERE id = $1 FOR NO KEY UPDATE")
             .bind(product)
@@ -55,8 +59,13 @@ async fn load_with_next_id(
         .into_iter()
         .collect();
 
-    let rows: Vec<(i64, String, String, i64, String)> = sqlx::query_as(
-        "SELECT id, owner, product, quantity, status FROM reservations WHERE product = $1",
+    // 行のロックを取った後の文で読む。上の SELECT の列に混ぜると、ロックを待つ前に評価されることがある
+    let (now,): (i64,) = sqlx::query_as("SELECT extract(epoch FROM clock_timestamp())::bigint")
+        .fetch_one(&mut *conn)
+        .await?;
+
+    let rows: Vec<(i64, String, String, i64, String, i64)> = sqlx::query_as(
+        "SELECT id, owner, product, quantity, status, expires_at FROM reservations WHERE product = $1",
     )
     .bind(product)
     .fetch_all(&mut *conn)
@@ -64,7 +73,7 @@ async fn load_with_next_id(
 
     let reservations = rows
         .into_iter()
-        .map(|(id, owner, product, quantity, status)| {
+        .map(|(id, owner, product, quantity, status, expires_at)| {
             let status = status_from_text(&status).ok_or_else(|| {
                 sqlx::Error::Decode(format!("unknown reservation status: {status}").into())
             })?;
@@ -75,12 +84,13 @@ async fn load_with_next_id(
                     product,
                     quantity: quantity as u64,
                     status,
+                    expires_at: expires_at as u64,
                 },
             ))
         })
         .collect::<Result<BTreeMap<_, _>, sqlx::Error>>()?;
 
-    Ok(Inventory::restore(stock, reservations, next_id))
+    Ok((Inventory::restore(stock, reservations, next_id), now as u64))
 }
 
 /// 入荷の前に商品の行を作り、`load` でロックできるようにする。
@@ -143,14 +153,15 @@ pub async fn insert_reservation(
 ) -> Result<(), sqlx::Error> {
     let reservation = &inventory.reservations()[&id];
     sqlx::query(
-        "INSERT INTO reservations (id, owner, product, quantity, status)
-         VALUES ($1, $2, $3, $4, $5)",
+        "INSERT INTO reservations (id, owner, product, quantity, status, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6)",
     )
     .bind(id as i64)
     .bind(&reservation.owner)
     .bind(&reservation.product)
     .bind(reservation.quantity as i64)
     .bind(status_text(reservation.status))
+    .bind(reservation.expires_at as i64)
     .execute(conn)
     .await?;
     Ok(())
