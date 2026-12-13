@@ -84,17 +84,17 @@ tasks:
   fmt:
     desc: Rust のコードを整形する
     cmds:
-      - cargo fmt
+      - cargo fmt --all
 
   test:
-    desc: Rust のテストを実行する (MBT は quint コマンド、API テストは DATABASE_URL の PostgreSQL が必要)
+    desc: 全クレートの Rust のテストを実行する (MBT は quint コマンド、API テストは DATABASE_URL の PostgreSQL が必要)
     cmds:
-      - cargo test
+      - cargo test --workspace
 
   ci:
     desc: 整形チェック・lint・Quint の検査・Rust のテストをまとめて実行する
     cmds:
-      - cargo fmt --check
-      - cargo clippy --all-targets -- -D warnings
+      - cargo fmt --all --check
+      - cargo clippy --workspace --all-targets -- -D warnings
       - task: quint
       - task: test

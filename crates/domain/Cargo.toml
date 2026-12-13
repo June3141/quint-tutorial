@@ -1,0 +1,15 @@
+# 規則だけを持つ。HTTP、SQL、非同期ランタイムに依存させない
+[package]
+name = "stock-reservation-domain"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+
+[dev-dependencies]
+quint-connect.workspace = true
+serde.workspace = true
+# quint-connect の switch! マクロが展開先で anyhow を使う
+anyhow.workspace = true

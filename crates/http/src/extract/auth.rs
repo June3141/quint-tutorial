@@ -1,0 +1,38 @@
+use axum::{
+    extract::{FromRef, FromRequestParts},
+    http::{header, request::Parts},
+};
+
+use crate::{ApiError, AppState};
+use stock_reservation_domain::user::User;
+use stock_reservation_services::ports::{InventoryUnitOfWork, UserRepository};
+use stock_reservation_services::users::UserService;
+
+/// `Authorization: Bearer <token>` で識別した利用者。ハンドラの引数に置くと、トークンがなければ 401 で止まる
+pub struct CurrentUser(pub User);
+
+impl<I, U> FromRequestParts<AppState<I, U>> for CurrentUser
+where
+    I: InventoryUnitOfWork,
+    U: UserRepository,
+{
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState<I, U>,
+    ) -> Result<Self, ApiError> {
+        let token = parts
+            .headers
+            .get(header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.strip_prefix("Bearer "))
+            .ok_or(ApiError::Unauthorized)?;
+
+        UserService::from_ref(state)
+            .authenticate(token)
+            .await?
+            .map(Self)
+            .ok_or(ApiError::Unauthorized)
+    }
+}

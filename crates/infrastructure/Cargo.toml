@@ -1,0 +1,10 @@
+[package]
+name = "stock-reservation-infrastructure"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+stock-reservation-domain.workspace = true
+stock-reservation-services.workspace = true
+sqlx.workspace = true

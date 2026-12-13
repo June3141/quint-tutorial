@@ -1,0 +1,170 @@
+//! サービスのテスト用の、メモリ上の保存先。トランザクションは状態の写しで表し、commit で書き戻す。
+//! ロックは持たないので、並行に動かすテストには使えない。並行性は API テストで本物の PostgreSQL に任せる
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use stock_reservation_domain::inventory::{Inventory, Reservation};
+use stock_reservation_domain::user::{Role, User, UserId};
+use stock_reservation_services::ports::{
+    InventoryTx, InventoryUnitOfWork, LockedInventory, RepositoryError, UserRepository,
+};
+
+#[derive(Clone, Default)]
+struct Store {
+    stock: BTreeMap<String, u64>,
+    reservations: BTreeMap<u64, Reservation>,
+    next_id: u64,
+}
+
+#[derive(Clone, Default)]
+pub struct FakeInventory {
+    store: Arc<Mutex<Store>>,
+    now: Arc<AtomicU64>,
+}
+
+impl FakeInventory {
+    pub fn advance(&self, seconds: u64) {
+        self.now.fetch_add(seconds, Ordering::SeqCst);
+    }
+
+    pub fn reservation_count(&self) -> usize {
+        self.store.lock().unwrap().reservations.len()
+    }
+}
+
+impl InventoryUnitOfWork for FakeInventory {
+    type Tx = FakeTx;
+
+    async fn begin(&self) -> Result<FakeTx, RepositoryError> {
+        Ok(FakeTx {
+            working: self.store.lock().unwrap().clone(),
+            committed: self.store.clone(),
+            now: self.now.load(Ordering::SeqCst),
+        })
+    }
+}
+
+pub struct FakeTx {
+    working: Store,
+    committed: Arc<Mutex<Store>>,
+    now: u64,
+}
+
+impl FakeTx {
+    fn locked(&self, product: &str, next_id: u64) -> LockedInventory {
+        let stock = self
+            .working
+            .stock
+            .get_key_value(product)
+            .map(|(product, stock)| (product.clone(), *stock))
+            .into_iter()
+            .collect();
+        let reservations = self
+            .working
+            .reservations
+            .iter()
+            .filter(|(_, reservation)| reservation.product == product)
+            .map(|(id, reservation)| (*id, reservation.clone()))
+            .collect();
+        LockedInventory {
+            inventory: Inventory::restore(stock, reservations, next_id),
+            now: self.now,
+        }
+    }
+}
+
+impl InventoryTx for FakeTx {
+    async fn lock(&mut self, product: &str) -> Result<LockedInventory, RepositoryError> {
+        Ok(self.locked(product, 0))
+    }
+
+    async fn lock_for_reserve(
+        &mut self,
+        product: &str,
+    ) -> Result<LockedInventory, RepositoryError> {
+        let next_id = self.working.next_id;
+        self.working.next_id += 1;
+        Ok(self.locked(product, next_id))
+    }
+
+    async fn ensure_product(&mut self, product: &str) -> Result<(), RepositoryError> {
+        self.working.stock.entry(product.to_owned()).or_insert(0);
+        Ok(())
+    }
+
+    async fn product_of(&mut self, id: u64) -> Result<Option<String>, RepositoryError> {
+        Ok(self
+            .working
+            .reservations
+            .get(&id)
+            .map(|reservation| reservation.product.clone()))
+    }
+
+    async fn save_stock(
+        &mut self,
+        inventory: &Inventory,
+        product: &str,
+    ) -> Result<(), RepositoryError> {
+        self.working
+            .stock
+            .insert(product.to_owned(), inventory.stock_of(product));
+        Ok(())
+    }
+
+    async fn insert_reservation(
+        &mut self,
+        inventory: &Inventory,
+        id: u64,
+    ) -> Result<(), RepositoryError> {
+        let reservation = inventory.reservations()[&id].clone();
+        if self.working.reservations.insert(id, reservation).is_some() {
+            return Err(RepositoryError::Unavailable(
+                "reservation id is used".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    async fn update_reservation_status(
+        &mut self,
+        inventory: &Inventory,
+        id: u64,
+    ) -> Result<(), RepositoryError> {
+        let status = inventory.reservations()[&id].status;
+        self.working.reservations.get_mut(&id).unwrap().status = status;
+        Ok(())
+    }
+
+    async fn commit(self) -> Result<(), RepositoryError> {
+        *self.committed.lock().unwrap() = self.working;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct FakeUsers {
+    by_token: Arc<Mutex<BTreeMap<String, User>>>,
+}
+
+impl UserRepository for FakeUsers {
+    async fn find_by_token(&self, token: &str) -> Result<Option<User>, RepositoryError> {
+        Ok(self.by_token.lock().unwrap().get(token).cloned())
+    }
+
+    async fn register(&self, id: &UserId, role: Role) -> Result<String, RepositoryError> {
+        let mut by_token = self.by_token.lock().unwrap();
+        if by_token.values().any(|user| &user.id == id) {
+            return Err(RepositoryError::Conflict);
+        }
+        let token = format!("token-{}", id.as_str());
+        by_token.insert(
+            token.clone(),
+            User {
+                id: id.clone(),
+                role,
+            },
+        );
+        Ok(token)
+    }
+}
