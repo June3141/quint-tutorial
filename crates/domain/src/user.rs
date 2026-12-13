@@ -51,4 +51,8 @@ pub enum UserError {
     InvalidUserId,
     #[error("user already exists")]
     AlreadyExists,
+    #[error("user not found")]
+    NotFound,
+    #[error("you cannot delete yourself")]
+    CannotDeleteSelf,
 }

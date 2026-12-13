@@ -145,6 +145,7 @@ impl InventoryTx for FakeTx {
 #[derive(Clone, Default)]
 pub struct FakeUsers {
     by_token: Arc<Mutex<BTreeMap<String, User>>>,
+    deleted: Arc<Mutex<Vec<UserId>>>,
 }
 
 impl UserRepository for FakeUsers {
@@ -154,7 +155,8 @@ impl UserRepository for FakeUsers {
 
     async fn register(&self, id: &UserId, role: Role) -> Result<String, RepositoryError> {
         let mut by_token = self.by_token.lock().unwrap();
-        if by_token.values().any(|user| &user.id == id) {
+        if by_token.values().any(|user| &user.id == id) || self.deleted.lock().unwrap().contains(id)
+        {
             return Err(RepositoryError::Conflict);
         }
         let token = format!("token-{}", id.as_str());
@@ -166,5 +168,31 @@ impl UserRepository for FakeUsers {
             },
         );
         Ok(token)
+    }
+
+    async fn reissue_token(&self, id: &UserId) -> Result<Option<String>, RepositoryError> {
+        let mut by_token = self.by_token.lock().unwrap();
+        let Some(old) = by_token
+            .iter()
+            .find(|(_, user)| &user.id == id)
+            .map(|(token, _)| token.clone())
+        else {
+            return Ok(None);
+        };
+        let user = by_token.remove(&old).unwrap();
+        let token = format!("{old}-reissued");
+        by_token.insert(token.clone(), user);
+        Ok(Some(token))
+    }
+
+    async fn delete(&self, id: &UserId) -> Result<bool, RepositoryError> {
+        let mut by_token = self.by_token.lock().unwrap();
+        let before = by_token.len();
+        by_token.retain(|_, user| &user.id != id);
+        let deleted = by_token.len() < before;
+        if deleted {
+            self.deleted.lock().unwrap().push(id.clone());
+        }
+        Ok(deleted)
     }
 }

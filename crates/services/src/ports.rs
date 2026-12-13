@@ -93,4 +93,13 @@ pub trait UserRepository: Clone + Send + Sync + 'static {
         id: &UserId,
         role: Role,
     ) -> impl Future<Output = Result<String, RepositoryError>> + Send;
+
+    /// 新しいトークンを発行し、古いトークンを使えなくする。利用者がいないか削除済みなら `None`
+    fn reissue_token(
+        &self,
+        id: &UserId,
+    ) -> impl Future<Output = Result<Option<String>, RepositoryError>> + Send;
+
+    /// 削除済みにする。以後そのトークンでは認証できず、ID は再登録できない。利用者がいないか削除済みなら `false`
+    fn delete(&self, id: &UserId) -> impl Future<Output = Result<bool, RepositoryError>> + Send;
 }
