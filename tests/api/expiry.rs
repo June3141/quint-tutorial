@@ -1,9 +1,11 @@
+use std::time::Duration;
+
 use axum::http::StatusCode;
 use serde_json::json;
 use sqlx::PgPool;
 use stock_reservation_api::domain::inventory::RESERVATION_TTL;
 
-use crate::client::{ALICE, BOB, app, reserve_as, restock, send, send_as};
+use crate::client::{ALICE, BOB, app, reserve_as, restock, send, send_as, warm_up};
 
 /// 取り置きの期限を過去にずらす。実時間で 900 秒待たずに期限切れを作る
 async fn expire(pool: &PgPool, id: u64) {
@@ -77,4 +79,49 @@ async fn expired_reservation_shows_expired_status(pool: PgPool) {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["status"], "expired", "{body}");
+}
+
+// spec/expiry_clock.qnt の staleStartConfirmsExpiredTest を実装で確かめる。
+// 確定がロックを待つ間に期限が過ぎたら、ロックの前の時刻ではまだ期限内でも、期限切れとして拒否する
+#[sqlx::test]
+async fn confirm_that_waited_past_expiry_is_expired(pool: PgPool) {
+    warm_up(&pool).await;
+    let app = app(pool.clone()).await;
+    restock(&app, 1).await;
+    let id = reserve_as(&app, ALICE, 1).await;
+    sqlx::query(
+        "UPDATE reservations SET expires_at = extract(epoch FROM clock_timestamp())::bigint + 2 WHERE id = $1",
+    )
+    .bind(id as i64)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let mut holder = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM products WHERE id = 'apple' FOR NO KEY UPDATE")
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+
+    let confirm = tokio::spawn({
+        let app = app.clone();
+        async move {
+            send_as(
+                &app,
+                Some(ALICE),
+                "POST",
+                &format!("/reservations/{id}/confirm"),
+                None,
+            )
+            .await
+        }
+    });
+    // 期限は秒単位なので、確定が始まってから 2 秒を確実に越えるまでロックを持ち続ける
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(!confirm.is_finished(), "confirm did not wait for the lock");
+    holder.rollback().await.unwrap();
+
+    let (status, body) = confirm.await.unwrap();
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "Expired");
 }

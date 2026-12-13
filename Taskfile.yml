@@ -14,6 +14,7 @@ vars:
   OPERATIONS_SHARED_COUNTER: concurrentOperationsSharedCounter
   OPERATIONS_GLOBAL_LOCK: concurrentOperationsGlobalLock
   LOCK_ORDER_SPEC: spec/lock_order_test.qnt
+  EXPIRY_CLOCK_SPEC: spec/expiry_clock_test.qnt
 
 tasks:
   quint:
@@ -29,6 +30,7 @@ tasks:
       - quint typecheck {{.SPEC}}
       - quint typecheck {{.OPERATIONS_SPEC}}
       - quint typecheck {{.LOCK_ORDER_SPEC}}
+      - quint typecheck {{.EXPIRY_CLOCK_SPEC}}
 
   quint:test:
     desc: 名前が Test で終わる run を実行する
@@ -39,6 +41,8 @@ tasks:
       - quint test {{.OPERATIONS_SPEC}} --main={{.OPERATIONS_SHARED_COUNTER}}
       - quint test {{.LOCK_ORDER_SPEC}} --main=lockOrderTest
       - quint test {{.LOCK_ORDER_SPEC}} --main=lockOrderUnsorted
+      - quint test {{.EXPIRY_CLOCK_SPEC}} --main=expiryClockTest
+      - quint test {{.EXPIRY_CLOCK_SPEC}} --main=expiryClockAtStart
 
   quint:run:
     desc: ランダムな操作列で invariant が破れないか探索する
@@ -70,6 +74,10 @@ tasks:
       - quint run {{.LOCK_ORDER_SPEC}} --main=lockOrderTest --max-steps=20
       - quint run {{.LOCK_ORDER_SPEC}} --main=lockOrderTest --max-steps=20 --observation=bothLocking
       - quint run {{.LOCK_ORDER_SPEC}} --main=lockOrderUnsorted --max-steps=20 --observation=deadlock
+      - quint run {{.EXPIRY_CLOCK_SPEC}} --main=expiryClockTest --max-steps=20
+      - quint run {{.EXPIRY_CLOCK_SPEC}} --main=expiryClockTest --max-steps=20 --observation=bobGotExpiredStock
+      - quint run {{.EXPIRY_CLOCK_SPEC}} --main=expiryClockTest --max-steps=20 --observation=aliceConfirmedInTime
+      - quint run {{.EXPIRY_CLOCK_SPEC}} --main=expiryClockAtStart --max-steps=20 --observation=doubleUsed
 
   db:up:
     desc: PostgreSQL を起動し、接続を受け付けるまで待つ
