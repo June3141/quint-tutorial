@@ -9,7 +9,7 @@ pub use reservation::{Reservation, Status};
 // 在庫は PostgreSQL の BIGINT (i64) に保存するので、u64 の全域は使えない
 pub const MAX_STOCK: u64 = i64::MAX as u64;
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Inventory {
     // 入荷に成功した商品だけがキーを持つ。キーのない商品の在庫は 0。spec の stock と同じ形にして MBT で比べる
     stock: BTreeMap<String, u64>,
@@ -18,14 +18,6 @@ pub struct Inventory {
 }
 
 impl Inventory {
-    pub fn new() -> Self {
-        Self {
-            stock: BTreeMap::new(),
-            reservations: BTreeMap::new(),
-            next_id: 0,
-        }
-    }
-
     /// 保存済みの状態から組み立てる。不変条件は検査せず、保存前にドメインを通った値であることに頼る
     pub fn restore(
         stock: BTreeMap<String, u64>,
@@ -127,15 +119,13 @@ impl Inventory {
             .ok_or(InventoryError::NotFound { id })
     }
 
-    fn reservation_mut(&mut self, user: &str, id: u64) -> Result<&mut Reservation, InventoryError> {
-        self.reservations
+    /// 確定・取り消しの対象を引く。持ち主の確認を状態の確認より先にする。逆にすると、他人の取り置きの状態を NotReserved で漏らす
+    fn reserved_mut(&mut self, user: &str, id: u64) -> Result<&mut Reservation, InventoryError> {
+        let reservation = self
+            .reservations
             .get_mut(&id)
             .filter(|reservation| reservation.owner == user)
-            .ok_or(InventoryError::NotFound { id })
-    }
-
-    pub fn confirm(&mut self, user: &str, id: u64) -> Result<(), InventoryError> {
-        let reservation = self.reservation_mut(user, id)?;
+            .ok_or(InventoryError::NotFound { id })?;
 
         if reservation.status != Status::Reserved {
             return Err(InventoryError::NotReserved {
@@ -144,6 +134,11 @@ impl Inventory {
             });
         }
 
+        Ok(reservation)
+    }
+
+    pub fn confirm(&mut self, user: &str, id: u64) -> Result<(), InventoryError> {
+        let reservation = self.reserved_mut(user, id)?;
         reservation.status = Status::Confirmed;
         let quantity = reservation.quantity;
         let product = reservation.product.clone();
@@ -157,22 +152,8 @@ impl Inventory {
     }
 
     pub fn cancel(&mut self, user: &str, id: u64) -> Result<(), InventoryError> {
-        let reservation = self.reservation_mut(user, id)?;
-
-        if reservation.status != Status::Reserved {
-            return Err(InventoryError::NotReserved {
-                id,
-                status: reservation.status,
-            });
-        }
-
+        let reservation = self.reserved_mut(user, id)?;
         reservation.status = Status::Cancelled;
         Ok(())
-    }
-}
-
-impl Default for Inventory {
-    fn default() -> Self {
-        Self::new()
     }
 }

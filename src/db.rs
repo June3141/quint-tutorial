@@ -65,16 +65,9 @@ async fn load_with_next_id(
     let reservations = rows
         .into_iter()
         .map(|(id, owner, product, quantity, status)| {
-            let status = match status.as_str() {
-                "reserved" => Status::Reserved,
-                "confirmed" => Status::Confirmed,
-                "cancelled" => Status::Cancelled,
-                other => {
-                    return Err(sqlx::Error::Decode(
-                        format!("unknown reservation status: {other}").into(),
-                    ));
-                }
-            };
+            let status = status_from_text(&status).ok_or_else(|| {
+                sqlx::Error::Decode(format!("unknown reservation status: {status}").into())
+            })?;
             Ok((
                 id as u64,
                 Reservation {
@@ -85,7 +78,7 @@ async fn load_with_next_id(
                 },
             ))
         })
-        .collect::<Result<BTreeMap<_, _>, _>>()?;
+        .collect::<Result<BTreeMap<_, _>, sqlx::Error>>()?;
 
     Ok(Inventory::restore(stock, reservations, next_id))
 }
@@ -110,28 +103,35 @@ pub async fn product_of(conn: &mut PgConnection, id: u64) -> Result<Option<Strin
     Ok(row.map(|(product,)| product))
 }
 
-/// 商品の在庫を書く。初めて入荷した商品はここで行ができる
+/// 商品の在庫を書く。行は `load` でロックした時点で必ずある。入荷では `ensure_product` が先に作る
 pub async fn save_stock(
     conn: &mut PgConnection,
     inventory: &Inventory,
     product: &str,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "INSERT INTO products (id, stock) VALUES ($1, $2)
-         ON CONFLICT (id) DO UPDATE SET stock = EXCLUDED.stock",
-    )
-    .bind(product)
-    .bind(inventory.stock_of(product) as i64)
-    .execute(conn)
-    .await?;
+    sqlx::query("UPDATE products SET stock = $2 WHERE id = $1")
+        .bind(product)
+        .bind(inventory.stock_of(product) as i64)
+        .execute(conn)
+        .await?;
     Ok(())
 }
 
+// 読み書きの対応はこの 2 つで閉じる。綴りを変えるときは両方と、既存の行のマイグレーションをそろえる
 fn status_text(status: Status) -> &'static str {
     match status {
         Status::Reserved => "reserved",
         Status::Confirmed => "confirmed",
         Status::Cancelled => "cancelled",
+    }
+}
+
+fn status_from_text(text: &str) -> Option<Status> {
+    match text {
+        "reserved" => Some(Status::Reserved),
+        "confirmed" => Some(Status::Confirmed),
+        "cancelled" => Some(Status::Cancelled),
+        _ => None,
     }
 }
 
@@ -143,15 +143,16 @@ pub async fn insert_reservation(
 ) -> Result<(), sqlx::Error> {
     let reservation = &inventory.reservations()[&id];
     sqlx::query(
-        "INSERT INTO reservations (id, owner, product, quantity, status) VALUES ($1, $2, $3, $4, $5)",
+        "INSERT INTO reservations (id, owner, product, quantity, status)
+         VALUES ($1, $2, $3, $4, $5)",
     )
     .bind(id as i64)
     .bind(&reservation.owner)
     .bind(&reservation.product)
     .bind(reservation.quantity as i64)
-        .bind(status_text(reservation.status))
-        .execute(conn)
-        .await?;
+    .bind(status_text(reservation.status))
+    .execute(conn)
+    .await?;
     Ok(())
 }
 

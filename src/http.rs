@@ -10,10 +10,10 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 use crate::db;
-use crate::domain::inventory::{InventoryError, Status};
+use crate::domain::inventory::{Inventory, InventoryError, Status};
 
 async fn health() -> &'static str {
     "ok"
@@ -46,15 +46,17 @@ impl IntoResponse for InventoryError {
             }
         };
 
-        (
-            status,
-            Json(json!({
-                "code": code,
-                "error": self.to_string()
-            })),
-        )
-            .into_response()
+        coded_error(status, code, self.to_string())
     }
+}
+
+/// 拒否の本文。`code` はクライアントが分岐に使う固定の名前、`error` は人が読む説明
+fn coded_error(status: StatusCode, code: &str, message: impl Into<String>) -> Response {
+    (
+        status,
+        Json(json!({ "code": code, "error": message.into() })),
+    )
+        .into_response()
 }
 
 /// まとめての取り置きで、1 回に書ける商品の数。超えると 1 つのリクエストが多数の行のロックを長く持ち、他の取り置きを止められる
@@ -86,24 +88,19 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         match self {
             Self::Inventory(error) => error.into_response(),
-            Self::TooManyItems => (
+            Self::TooManyItems => coded_error(
                 StatusCode::BAD_REQUEST,
-                Json(json!({
-                    "code": "TooManyItems",
-                    "error": format!("at most {MAX_BATCH_ITEMS} items can be reserved at once"),
-                })),
-            )
-                .into_response(),
-            Self::InvalidUserId => (
+                "TooManyItems",
+                format!("at most {MAX_BATCH_ITEMS} items can be reserved at once"),
+            ),
+            Self::InvalidUserId => coded_error(
                 StatusCode::BAD_REQUEST,
-                Json(json!({ "code": "InvalidUserId", "error": "user id must not be empty" })),
-            )
-                .into_response(),
-            Self::UserExists => (
-                StatusCode::CONFLICT,
-                Json(json!({ "code": "UserExists", "error": "user already exists" })),
-            )
-                .into_response(),
+                "InvalidUserId",
+                "user id must not be empty",
+            ),
+            Self::UserExists => {
+                coded_error(StatusCode::CONFLICT, "UserExists", "user already exists")
+            }
             Self::Unauthorized => (
                 StatusCode::UNAUTHORIZED,
                 [(header::WWW_AUTHENTICATE, "Bearer")],
@@ -149,6 +146,16 @@ impl FromRequestParts<PgPool> for User {
             .ok_or(ApiError::Unauthorized)?;
 
         Ok(Self { id, admin })
+    }
+}
+
+impl User {
+    fn require_admin(&self) -> Result<(), ApiError> {
+        if self.admin {
+            Ok(())
+        } else {
+            Err(ApiError::Forbidden)
+        }
     }
 }
 
@@ -229,9 +236,7 @@ async fn register_user(
     State(pool): State<PgPool>,
     JsonBody(request): JsonBody<RegisterUserRequest>,
 ) -> Result<(StatusCode, Json<RegisterUserResponse>), ApiError> {
-    if !user.admin {
-        return Err(ApiError::Forbidden);
-    }
+    user.require_admin()?;
     if request.id.is_empty() {
         return Err(ApiError::InvalidUserId);
     }
@@ -254,9 +259,7 @@ async fn restock(
     PathParam(product): PathParam<String>,
     JsonBody(request): JsonBody<RestockRequest>,
 ) -> Result<StatusCode, ApiError> {
-    if !user.admin {
-        return Err(ApiError::Forbidden);
-    }
+    user.require_admin()?;
 
     let mut tx = pool.begin().await?;
     db::ensure_product(&mut tx, &product).await?;
@@ -294,7 +297,7 @@ async fn reserve(
 }
 
 async fn reserve_in(
-    conn: &mut sqlx::PgConnection,
+    conn: &mut PgConnection,
     user: &str,
     request: &ReserveRequest,
 ) -> Result<u64, ApiError> {
@@ -429,10 +432,7 @@ async fn cancel(
 }
 
 /// 取り置きの商品の行をロックして、その商品の在庫と取り置きを読む。取り置きがなければ、持ち主の確認と同じ NotFound を返す
-async fn load_reservation_product(
-    conn: &mut sqlx::PgConnection,
-    id: u64,
-) -> Result<crate::domain::inventory::Inventory, ApiError> {
+async fn load_reservation_product(conn: &mut PgConnection, id: u64) -> Result<Inventory, ApiError> {
     let product = db::product_of(conn, id)
         .await?
         .ok_or(InventoryError::NotFound { id })?;
