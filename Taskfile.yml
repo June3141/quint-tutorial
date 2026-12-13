@@ -79,6 +79,11 @@ tasks:
       - quint run {{.EXPIRY_CLOCK_SPEC}} --main=expiryClockTest --max-steps=20 --observation=aliceConfirmedInTime
       - quint run {{.EXPIRY_CLOCK_SPEC}} --main=expiryClockAtStart --max-steps=20 --observation=doubleUsed
 
+  admin:create:
+    desc: 最初の管理者を作り、トークンを表示する。task admin:create -- <id> のように ID を渡す
+    cmds:
+      - cargo run -q -- create-admin {{.CLI_ARGS}}
+
   app:up:
     desc: アプリをコンテナでビルドし、PostgreSQL と一緒に起動する。localhost の APP_PORT (既定 3000) で受け付ける
     cmds:

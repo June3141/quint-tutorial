@@ -61,7 +61,8 @@ SQL は sqlx の `query_file!` 系のマクロで読み込み、コンパイル�
 `/health` 以外の API は `Authorization: Bearer <トークン>` が必要です。
 入荷は管理者だけができ、取り置きは作った本人だけが照会・確定・取り消しできます。
 取り置きは作ってから 900 秒で期限切れになり、販売可能数に戻ります。期限切れの取り置きは確定も取り消しもできません。
-最初の管理者だけは DB に直接登録し、それ以降の利用者は管理者が `POST /users` で登録します。
+最初の管理者だけは `task admin:create -- <id>` で作り、それ以降の利用者は管理者が `POST /users` で登録します。
+`task admin:create` は API の認証を通さず、DB に直接つないで管理者を作ります。表示されたトークンを控えておきます。
 トークンは平文では保存せず、SHA-256 だけを持ちます。
 `POST /users` が返すトークンは、その応答でしか見られません。
 トークンは発行から 90 日で切れます。`POST /users` と再発行の応答の `expires_at` が期限 (UNIX 時刻の秒) です。
@@ -72,16 +73,15 @@ SQL は sqlx の `query_file!` 系のマクロで読み込み、コンパイル�
 その人の取り置きは残り、期限が来れば販売可能数に戻ります。
 
 ```bash
-docker compose exec postgres psql -U postgres -d stock_reservation -c \
-  "INSERT INTO users (id, token_hash, admin, token_expires_at) VALUES
-     ('admin', sha256(convert_to('admin-secret', 'UTF8')), true,
-      extract(epoch FROM now())::bigint + 7776000)"
+# 最初の管理者を作り、表示されたトークンを使う。コンテナで動かしているなら
+# docker compose --profile app run --rm app create-admin admin でも作れる
+ADMIN=$(task admin:create -- admin | sed -n 's/^token: //p')
 
 # alice を一般利用者として登録し、返ってきたトークンを使う。管理者にするなら "admin": true を足す
-ALICE=$(curl -s -X POST localhost:3000/users -H 'Authorization: Bearer admin-secret' \
+ALICE=$(curl -s -X POST localhost:3000/users -H "Authorization: Bearer $ADMIN" \
   -H 'Content-Type: application/json' -d '{"id": "alice"}' | jq -r .token)
 
-curl -X POST localhost:3000/products/apple/restock -H 'Authorization: Bearer admin-secret' \
+curl -X POST localhost:3000/products/apple/restock -H "Authorization: Bearer $ADMIN" \
   -H 'Content-Type: application/json' -d '{"quantity": 3}'
 curl -X POST localhost:3000/reservations -H "Authorization: Bearer $ALICE" \
   -H 'Content-Type: application/json' -d '{"product": "apple", "quantity": 1}'
