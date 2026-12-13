@@ -113,24 +113,34 @@ pub trait InventoryReader: Clone + Send + Sync + 'static {
     ) -> impl Future<Output = Result<Option<InventorySnapshot>, RepositoryError>> + Send;
 }
 
+/// 発行したトークンと、その期限 (秒)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssuedToken {
+    pub token: String,
+    pub expires_at: u64,
+}
+
 pub trait UserRepository: Clone + Send + Sync + 'static {
+    /// 期限の過ぎたトークンや、削除済みの利用者のトークンでは見つからない
     fn find_by_token(
         &self,
         token: &str,
     ) -> impl Future<Output = Result<Option<User>, RepositoryError>> + Send;
 
-    /// 利用者を登録し、発行したトークンを返す。同じ ID がすでにいれば `Conflict` で、既存の利用者は変えない
+    /// 利用者を登録し、`ttl` 秒後に切れるトークンを発行する。同じ ID がすでにいれば `Conflict` で、既存の利用者は変えない
     fn register(
         &self,
         id: &UserId,
         role: Role,
-    ) -> impl Future<Output = Result<String, RepositoryError>> + Send;
+        ttl: u64,
+    ) -> impl Future<Output = Result<IssuedToken, RepositoryError>> + Send;
 
     /// 新しいトークンを発行し、古いトークンを使えなくする。利用者がいないか削除済みなら `None`
     fn reissue_token(
         &self,
         id: &UserId,
-    ) -> impl Future<Output = Result<Option<String>, RepositoryError>> + Send;
+        ttl: u64,
+    ) -> impl Future<Output = Result<Option<IssuedToken>, RepositoryError>> + Send;
 
     /// 削除済みにする。以後そのトークンでは認証できず、ID は再登録できない。利用者がいないか削除済みなら `false`
     fn delete(&self, id: &UserId) -> impl Future<Output = Result<bool, RepositoryError>> + Send;

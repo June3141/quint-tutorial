@@ -19,10 +19,11 @@ pub const PRODUCT: &str = "apple";
 /// 利用者を登録したアプリを作る。トークンは平文では保存せず、SHA-256 だけを持つ
 pub async fn app(pool: PgPool) -> Router {
     sqlx::query(
-        "INSERT INTO users (id, token_hash, admin) VALUES
-         ('admin', sha256(convert_to($1, 'UTF8')), true),
-         ('alice', sha256(convert_to($2, 'UTF8')), false),
-         ('bob', sha256(convert_to($3, 'UTF8')), false)",
+        "INSERT INTO users (id, token_hash, admin, token_expires_at)
+         SELECT id, sha256(convert_to(token, 'UTF8')), admin,
+                extract(epoch FROM clock_timestamp())::bigint + 86400
+         FROM (VALUES ('admin', $1, true), ('alice', $2, false), ('bob', $3, false))
+             AS fixture (id, token, admin)",
     )
     .bind(ADMIN)
     .bind(ALICE)

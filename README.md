@@ -64,7 +64,8 @@ SQL は sqlx の `query_file!` 系のマクロで読み込み、コンパイル�
 最初の管理者だけは DB に直接登録し、それ以降の利用者は管理者が `POST /users` で登録します。
 トークンは平文では保存せず、SHA-256 だけを持ちます。
 `POST /users` が返すトークンは、その応答でしか見られません。
-トークンを失くしたり漏れたりしたら、`POST /users/{id}/token` で再発行します。
+トークンは発行から 90 日で切れます。`POST /users` と再発行の応答の `expires_at` が期限 (UNIX 時刻の秒) です。
+トークンを失くしたり漏れたり期限が切れたりしたら、`POST /users/{id}/token` で再発行します。
 本人か管理者が呼べ、古いトークンはその時点で使えなくなります。
 管理者は `DELETE /users/{id}` で利用者を削除できます。自分自身は削除できません。
 削除した利用者は認証できず、同じ ID では登録し直せません。
@@ -72,8 +73,9 @@ SQL は sqlx の `query_file!` 系のマクロで読み込み、コンパイル�
 
 ```bash
 docker compose exec postgres psql -U postgres -d stock_reservation -c \
-  "INSERT INTO users (id, token_hash, admin) VALUES
-     ('admin', sha256(convert_to('admin-secret', 'UTF8')), true)"
+  "INSERT INTO users (id, token_hash, admin, token_expires_at) VALUES
+     ('admin', sha256(convert_to('admin-secret', 'UTF8')), true,
+      extract(epoch FROM now())::bigint + 7776000)"
 
 # alice を一般利用者として登録し、返ってきたトークンを使う。管理者にするなら "admin": true を足す
 ALICE=$(curl -s -X POST localhost:3000/users -H 'Authorization: Bearer admin-secret' \

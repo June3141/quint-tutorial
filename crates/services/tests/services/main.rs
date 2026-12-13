@@ -126,7 +126,7 @@ async fn registered_token_authenticates() {
         .await
         .unwrap();
 
-    let found = service.authenticate(&token).await.unwrap().unwrap();
+    let found = service.authenticate(&token.token).await.unwrap().unwrap();
     assert_eq!(found.id.as_str(), "carol");
     assert_eq!(found.role, Role::Member);
 }

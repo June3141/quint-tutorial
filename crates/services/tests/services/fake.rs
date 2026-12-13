@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use stock_reservation_domain::inventory::{Inventory, Reservation};
 use stock_reservation_domain::user::{Role, User, UserId};
 use stock_reservation_services::ports::{
-    InventoryReader, InventorySnapshot, InventoryTx, InventoryUnitOfWork, LockedInventory,
-    RepositoryError, UserRepository,
+    InventoryReader, InventorySnapshot, InventoryTx, InventoryUnitOfWork, IssuedToken,
+    LockedInventory, RepositoryError, UserRepository,
 };
 
 #[derive(Clone, Default)]
@@ -204,7 +204,12 @@ impl UserRepository for FakeUsers {
         Ok(self.by_token.lock().unwrap().get(token).cloned())
     }
 
-    async fn register(&self, id: &UserId, role: Role) -> Result<String, RepositoryError> {
+    async fn register(
+        &self,
+        id: &UserId,
+        role: Role,
+        ttl: u64,
+    ) -> Result<IssuedToken, RepositoryError> {
         let mut by_token = self.by_token.lock().unwrap();
         if by_token.values().any(|user| &user.id == id) || self.deleted.lock().unwrap().contains(id)
         {
@@ -218,10 +223,17 @@ impl UserRepository for FakeUsers {
                 role,
             },
         );
-        Ok(token)
+        Ok(IssuedToken {
+            token,
+            expires_at: ttl,
+        })
     }
 
-    async fn reissue_token(&self, id: &UserId) -> Result<Option<String>, RepositoryError> {
+    async fn reissue_token(
+        &self,
+        id: &UserId,
+        ttl: u64,
+    ) -> Result<Option<IssuedToken>, RepositoryError> {
         let mut by_token = self.by_token.lock().unwrap();
         let Some(old) = by_token
             .iter()
@@ -233,7 +245,10 @@ impl UserRepository for FakeUsers {
         let user = by_token.remove(&old).unwrap();
         let token = format!("{old}-reissued");
         by_token.insert(token.clone(), user);
-        Ok(Some(token))
+        Ok(Some(IssuedToken {
+            token,
+            expires_at: ttl,
+        }))
     }
 
     async fn delete(&self, id: &UserId) -> Result<bool, RepositoryError> {
