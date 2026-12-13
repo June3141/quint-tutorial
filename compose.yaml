@@ -16,3 +16,16 @@ services:
       interval: 2s
       timeout: 5s
       retries: 15
+
+  # 既定の docker compose up では起動しない。テストは DB だけを使うので、task app:up で起動する
+  app:
+    profiles: [app]
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # パスワードに URL で特別な意味を持つ文字を使うなら、パーセントエンコードしておく
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-stock_reservation}
+    ports:
+      - "127.0.0.1:3000:3000"

@@ -79,6 +79,16 @@ tasks:
       - quint run {{.EXPIRY_CLOCK_SPEC}} --main=expiryClockTest --max-steps=20 --observation=aliceConfirmedInTime
       - quint run {{.EXPIRY_CLOCK_SPEC}} --main=expiryClockAtStart --max-steps=20 --observation=doubleUsed
 
+  app:up:
+    desc: アプリをコンテナでビルドし、PostgreSQL と一緒に起動する。localhost:3000 で受け付ける
+    cmds:
+      - docker compose --profile app up -d --build --wait
+
+  app:down:
+    desc: アプリと PostgreSQL のコンテナを止める
+    cmds:
+      - docker compose --profile app down
+
   db:up:
     desc: PostgreSQL を起動し、接続を受け付けるまで待つ
     cmds:
