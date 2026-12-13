@@ -40,14 +40,14 @@ PostgreSQL の実装をつなぐのは、サーバーの `src/lib.rs` の `app` 
 ## 使い方
 
 ```bash
-cp .env.sample .env  # DB の接続情報を設定。POSTGRES_PASSWORD は必須
+cp .env.sample .env  # DB の接続情報とポートを設定。POSTGRES_PASSWORD は必須
 task db:up    # PostgreSQL を起動
 task ci       # 整形チェック・lint・Quint の検査・Rust のテストをまとめて実行
 task quint    # Quint の仕様だけを検査
 task test     # Rust のテストを実行 (MBT は内部で quint を呼ぶ)
-task run      # .env を読んで localhost:3000 で API サーバーを起動。ログは RUST_LOG で絞れる
+task run      # .env を読んで API サーバーを起動。待ち受け先は BIND_ADDR (既定 0.0.0.0:3000)、ログは RUST_LOG で絞れる
 task sqlx:prepare  # SQL を変えたら実行し、.sqlx の変更もコミットする
-task app:up   # アプリをコンテナでビルドし、PostgreSQL と一緒に localhost:3000 で起動する
+task app:up   # アプリをコンテナでビルドし、PostgreSQL と一緒に localhost の APP_PORT (既定 3000) で起動する
 task app:down # アプリと PostgreSQL のコンテナを止める
 ```
 

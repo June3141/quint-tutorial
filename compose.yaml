@@ -9,7 +9,7 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-stock_reservation}
     # 0.0.0.0 に公開すると同じ LAN から既知のパスワードで入れてしまう
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     healthcheck:
       # $$ でコンテナ内の環境変数として展開し、上で決めた値と食い違わないようにする
       test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
@@ -28,4 +28,4 @@ services:
       # パスワードに URL で特別な意味を持つ文字を使うなら、パーセントエンコードしておく
       DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-stock_reservation}
     ports:
-      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:${APP_PORT:-3000}:3000"

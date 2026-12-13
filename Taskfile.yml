@@ -80,7 +80,7 @@ tasks:
       - quint run {{.EXPIRY_CLOCK_SPEC}} --main=expiryClockAtStart --max-steps=20 --observation=doubleUsed
 
   app:up:
-    desc: アプリをコンテナでビルドし、PostgreSQL と一緒に起動する。localhost:3000 で受け付ける
+    desc: アプリをコンテナでビルドし、PostgreSQL と一緒に起動する。localhost の APP_PORT (既定 3000) で受け付ける
     cmds:
       - docker compose --profile app up -d --build --wait
 
@@ -95,7 +95,7 @@ tasks:
       - docker compose up -d --wait
 
   run:
-    desc: .env を読んで localhost:3000 で API サーバーを起動する
+    desc: .env を読んで API サーバーを起動する。待ち受け先は BIND_ADDR (既定 0.0.0.0:3000)
     cmds:
       - cargo run
 
