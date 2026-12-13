@@ -312,3 +312,41 @@ async fn concurrent_first_restocks_of_new_product_keep_every_update(pool: PgPool
         assert_eq!(body, json!({"stock": 2, "available": 2}), "new-{product}");
     }
 }
+
+// 照会は書く処理とロックを取り合わない。書きかけのトランザクションがあっても待たずに、コミット済みの値を返す
+#[sqlx::test]
+async fn reads_do_not_wait_for_product_lock(pool: PgPool) {
+    let app = app(pool.clone()).await;
+    restock(&app, 3).await;
+    let id = reserve(&app, 1).await;
+
+    let mut writer = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM products WHERE id = 'apple' FOR NO KEY UPDATE")
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE products SET stock = 100 WHERE id = 'apple'")
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+
+    let (status, body) = tokio::time::timeout(
+        Duration::from_secs(5),
+        send(&app, "GET", "/products/apple", None),
+    )
+    .await
+    .expect("product read waited for the lock");
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({ "stock": 3, "available": 2 }));
+
+    let (status, body) = tokio::time::timeout(
+        Duration::from_secs(5),
+        send(&app, "GET", &format!("/reservations/{id}"), None),
+    )
+    .await
+    .expect("reservation read waited for the lock");
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "reserved");
+
+    writer.rollback().await.unwrap();
+}
