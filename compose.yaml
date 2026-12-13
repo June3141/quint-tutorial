@@ -27,5 +27,6 @@ services:
     environment:
       # パスワードに URL で特別な意味を持つ文字を使うなら、パーセントエンコードしておく
       DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-stock_reservation}
+    # コンテナ側の 3000 は Dockerfile の BIND_ADDR とそろえる
     ports:
       - "127.0.0.1:${APP_PORT:-3000}:3000"
