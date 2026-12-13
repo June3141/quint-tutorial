@@ -1,7 +1,9 @@
 mod inventory;
+mod inventory_reader;
 mod users;
 
 pub use inventory::{PgInventoryTx, PgInventoryUnitOfWork};
+pub use inventory_reader::PgInventoryReader;
 pub use users::PgUserRepository;
 
 use stock_reservation_services::ports::RepositoryError;

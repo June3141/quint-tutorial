@@ -3,7 +3,9 @@
 use stock_reservation_domain::inventory::{InventoryError, RESERVATION_TTL};
 use stock_reservation_domain::user::{Role, User, UserError, UserId};
 use stock_reservation_services::ServiceError;
-use stock_reservation_services::inventory::{InventoryService, ProductStock, ReservationRequest};
+use stock_reservation_services::inventory::{
+    InventoryCommands, InventoryQueries, ProductStock, ReservationRequest,
+};
 use stock_reservation_services::users::UserService;
 
 use fake::{FakeInventory, FakeUsers};
@@ -26,7 +28,9 @@ fn request(product: &str, quantity: u64) -> ReservationRequest {
 
 #[tokio::test]
 async fn member_cannot_restock() {
-    let service = InventoryService::new(FakeInventory::default());
+    let store = FakeInventory::default();
+    let service = InventoryCommands::new(store.clone());
+    let queries = InventoryQueries::new(store);
 
     let result = service
         .restock(&user("alice", Role::Member), "apple", 1)
@@ -34,7 +38,7 @@ async fn member_cannot_restock() {
 
     assert!(matches!(result, Err(ServiceError::Forbidden)), "{result:?}");
     assert_eq!(
-        service.product("apple").await.unwrap(),
+        queries.product("apple").await.unwrap(),
         ProductStock {
             stock: 0,
             available: 0
@@ -46,7 +50,8 @@ async fn member_cannot_restock() {
 #[tokio::test]
 async fn batch_leaves_nothing_when_one_item_is_short() {
     let store = FakeInventory::default();
-    let service = InventoryService::new(store.clone());
+    let service = InventoryCommands::new(store.clone());
+    let queries = InventoryQueries::new(store.clone());
     let admin = user("admin", Role::Admin);
     service.restock(&admin, "apple", 1).await.unwrap();
 
@@ -64,13 +69,14 @@ async fn batch_leaves_nothing_when_one_item_is_short() {
         "{result:?}"
     );
     assert_eq!(store.reservation_count(), 0);
-    assert_eq!(service.product("apple").await.unwrap().available, 1);
+    assert_eq!(queries.product("apple").await.unwrap().available, 1);
 }
 
 #[tokio::test]
 async fn expired_reservation_cannot_be_confirmed() {
     let store = FakeInventory::default();
-    let service = InventoryService::new(store.clone());
+    let service = InventoryCommands::new(store.clone());
+    let queries = InventoryQueries::new(store.clone());
     let admin = user("admin", Role::Admin);
     service.restock(&admin, "apple", 1).await.unwrap();
     let id = service.reserve(&admin, &request("apple", 1)).await.unwrap();
@@ -85,7 +91,7 @@ async fn expired_reservation_cannot_be_confirmed() {
         ),
         "{result:?}"
     );
-    assert_eq!(service.product("apple").await.unwrap().available, 1);
+    assert_eq!(queries.product("apple").await.unwrap().available, 1);
 }
 
 // 保存先の Conflict を、利用者の重複というドメインの言葉に写す

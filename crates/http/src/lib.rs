@@ -8,9 +8,11 @@ use axum::Router;
 pub use error::ApiError;
 pub use state::AppState;
 
-use stock_reservation_services::ports::{InventoryUnitOfWork, UserRepository};
+use stock_reservation_services::ports::{InventoryReader, InventoryUnitOfWork, UserRepository};
 
-pub fn router<I: InventoryUnitOfWork, U: UserRepository>(state: AppState<I, U>) -> Router {
+pub fn router<I: InventoryUnitOfWork, R: InventoryReader, U: UserRepository>(
+    state: AppState<I, R, U>,
+) -> Router {
     Router::new()
         .merge(routes::health::router())
         .merge(routes::users::router())

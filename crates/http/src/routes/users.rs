@@ -9,10 +9,11 @@ use serde::{Deserialize, Serialize};
 use crate::extract::{CurrentUser, JsonBody, PathParam};
 use crate::{ApiError, AppState};
 use stock_reservation_domain::user::Role;
-use stock_reservation_services::ports::{InventoryUnitOfWork, UserRepository};
+use stock_reservation_services::ports::{InventoryReader, InventoryUnitOfWork, UserRepository};
 use stock_reservation_services::users::UserService;
 
-pub fn router<I: InventoryUnitOfWork, U: UserRepository>() -> Router<AppState<I, U>> {
+pub fn router<I: InventoryUnitOfWork, R: InventoryReader, U: UserRepository>()
+-> Router<AppState<I, R, U>> {
     Router::new()
         .route("/users", post(register_user::<U>))
         .route("/users/{id}", delete(delete_user::<U>))

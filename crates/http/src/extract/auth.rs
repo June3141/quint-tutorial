@@ -5,22 +5,23 @@ use axum::{
 
 use crate::{ApiError, AppState};
 use stock_reservation_domain::user::User;
-use stock_reservation_services::ports::{InventoryUnitOfWork, UserRepository};
+use stock_reservation_services::ports::{InventoryReader, InventoryUnitOfWork, UserRepository};
 use stock_reservation_services::users::UserService;
 
 /// `Authorization: Bearer <token>` で識別した利用者。ハンドラの引数に置くと、トークンがなければ 401 で止まる
 pub struct CurrentUser(pub User);
 
-impl<I, U> FromRequestParts<AppState<I, U>> for CurrentUser
+impl<I, R, U> FromRequestParts<AppState<I, R, U>> for CurrentUser
 where
     I: InventoryUnitOfWork,
+    R: InventoryReader,
     U: UserRepository,
 {
     type Rejection = ApiError;
 
     async fn from_request_parts(
         parts: &mut Parts,
-        state: &AppState<I, U>,
+        state: &AppState<I, R, U>,
     ) -> Result<Self, ApiError> {
         let token = parts
             .headers
