@@ -6,17 +6,20 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::extract::{CurrentUser, JsonBody, PathParam};
+use crate::extract::{CurrentUser, JsonBody, PathParam, QueryParams};
 use crate::{ApiError, AppState};
 use stock_reservation_services::inventory::{
-    InventoryCommands, InventoryQueries, ReservationRequest, ReservationState,
+    InventoryCommands, InventoryQueries, ReservationRequest, ReservationState, ReservationView,
 };
 use stock_reservation_services::ports::{InventoryReader, InventoryUnitOfWork, UserRepository};
 
 pub fn router<I: InventoryUnitOfWork, R: InventoryReader, U: UserRepository>()
 -> Router<AppState<I, R, U>> {
     Router::new()
-        .route("/reservations", post(reserve::<I>))
+        .route(
+            "/reservations",
+            post(reserve::<I>).get(list_reservations::<R>),
+        )
         .route("/reservations/batch", post(reserve_batch::<I>))
         .route("/reservations/{id}", get(get_reservation::<R>))
         .route("/reservations/{id}/confirm", post(confirm::<I>))
@@ -102,19 +105,52 @@ impl From<ReservationState> for ReservationStatus {
     }
 }
 
+impl From<ReservationView> for ReservationResponse {
+    fn from(view: ReservationView) -> Self {
+        Self {
+            id: view.id,
+            product: view.product,
+            quantity: view.quantity,
+            status: view.state.into(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct ListQuery {
+    after: Option<u64>,
+    limit: Option<usize>,
+}
+
+#[derive(Serialize)]
+struct ListResponse {
+    items: Vec<ReservationResponse>,
+    /// 続きがあれば、次のリクエストの after に渡す ID
+    next: Option<u64>,
+}
+
+async fn list_reservations<R: InventoryReader>(
+    CurrentUser(actor): CurrentUser,
+    State(inventory): State<InventoryQueries<R>>,
+    QueryParams(query): QueryParams<ListQuery>,
+) -> Result<Json<ListResponse>, ApiError> {
+    let page = inventory
+        .reservations(&actor, query.after, query.limit)
+        .await?;
+
+    Ok(Json(ListResponse {
+        items: page.items.into_iter().map(Into::into).collect(),
+        next: page.next,
+    }))
+}
+
 async fn get_reservation<R: InventoryReader>(
     CurrentUser(actor): CurrentUser,
     State(inventory): State<InventoryQueries<R>>,
     PathParam(id): PathParam<u64>,
 ) -> Result<Json<ReservationResponse>, ApiError> {
     let reservation = inventory.reservation(&actor, id).await?;
-
-    Ok(Json(ReservationResponse {
-        id: reservation.id,
-        product: reservation.product,
-        quantity: reservation.quantity,
-        status: reservation.state.into(),
-    }))
+    Ok(Json(reservation.into()))
 }
 
 async fn confirm<I: InventoryUnitOfWork>(

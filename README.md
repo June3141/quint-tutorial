@@ -90,6 +90,9 @@ curl localhost:3000/products/apple -H "Authorization: Bearer $ALICE"
 curl -X POST localhost:3000/reservations/batch -H "Authorization: Bearer $ALICE" \
   -H 'Content-Type: application/json' \
   -d '{"items": [{"product": "apple", "quantity": 1}, {"product": "banana", "quantity": 2}]}'
+# 自分の取り置きを ID の順に一覧する。limit は 1 から 100 (既定 50)。
+# 応答の next が null でなければ、?after=<next> で続きを読む
+curl 'localhost:3000/reservations?limit=20' -H "Authorization: Bearer $ALICE"
 ```
 
 `.env` で `POSTGRES_USER` や `POSTGRES_DB` を変えた場合は、`-U` と `-d` もそろえます。

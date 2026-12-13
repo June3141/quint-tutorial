@@ -8,7 +8,7 @@ use stock_reservation_domain::inventory::{Inventory, Reservation};
 use stock_reservation_domain::user::{Role, User, UserId};
 use stock_reservation_services::ports::{
     InventoryReader, InventorySnapshot, InventoryTx, InventoryUnitOfWork, IssuedToken,
-    LockedInventory, RepositoryError, UserRepository,
+    LockedInventory, OwnerReservations, RepositoryError, UserRepository,
 };
 
 #[derive(Clone, Default)]
@@ -168,6 +168,28 @@ impl InventoryReader for FakeInventory {
             .get(&id)
             .map(|reservation| reservation.product.clone());
         Ok(product.map(|product| self.snapshot(&product)))
+    }
+
+    async fn reservations_of_owner(
+        &self,
+        owner: &UserId,
+        after: Option<u64>,
+        limit: usize,
+    ) -> Result<OwnerReservations, RepositoryError> {
+        let store = self.store.lock().unwrap();
+        let reservations = store
+            .reservations
+            .iter()
+            .filter(|(id, reservation)| {
+                &reservation.owner == owner && after.is_none_or(|after| **id > after)
+            })
+            .take(limit)
+            .map(|(id, reservation)| (*id, reservation.clone()))
+            .collect();
+        Ok(OwnerReservations {
+            reservations,
+            now: self.now.load(Ordering::SeqCst),
+        })
     }
 }
 

@@ -1,8 +1,8 @@
 use axum::{
     Json,
     extract::{
-        FromRequest, FromRequestParts, Path,
-        rejection::{JsonRejection, PathRejection},
+        FromRequest, FromRequestParts, Path, Query,
+        rejection::{JsonRejection, PathRejection, QueryRejection},
     },
     http::StatusCode,
     response::{IntoResponse, Response},
@@ -17,6 +17,10 @@ pub struct JsonBody<T>(pub T);
 #[derive(FromRequestParts)]
 #[from_request(via(Path), rejection(RejectionBody))]
 pub struct PathParam<T>(pub T);
+
+#[derive(FromRequestParts)]
+#[from_request(via(Query), rejection(RejectionBody))]
+pub struct QueryParams<T>(pub T);
 
 pub struct RejectionBody {
     status: StatusCode,
@@ -34,6 +38,15 @@ impl From<JsonRejection> for RejectionBody {
 
 impl From<PathRejection> for RejectionBody {
     fn from(rejection: PathRejection) -> Self {
+        Self {
+            status: rejection.status(),
+            message: rejection.body_text(),
+        }
+    }
+}
+
+impl From<QueryRejection> for RejectionBody {
+    fn from(rejection: QueryRejection) -> Self {
         Self {
             status: rejection.status(),
             message: rejection.body_text(),

@@ -4,4 +4,7 @@ mod commands;
 mod queries;
 
 pub use commands::{InventoryCommands, MAX_BATCH_ITEMS, ReservationRequest};
-pub use queries::{InventoryQueries, ProductStock, ReservationState, ReservationView};
+pub use queries::{
+    DEFAULT_PAGE_SIZE, InventoryQueries, MAX_PAGE_SIZE, ProductStock, ReservationPage,
+    ReservationState, ReservationView,
+};
