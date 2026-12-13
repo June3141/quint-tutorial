@@ -99,10 +99,23 @@ tasks:
     cmds:
       - cargo test --workspace
 
+  sqlx:prepare:
+    desc: SQL を変えたら実行する。DB にマイグレーションを当て、DB なしでもビルドできるようクエリの型情報を .sqlx に書く
+    cmds:
+      - cargo sqlx migrate run
+      - cargo sqlx prepare --workspace
+
+  sqlx:check:
+    desc: .sqlx が今の SQL とスキーマに合っているか確かめる
+    cmds:
+      - cargo sqlx migrate run
+      - cargo sqlx prepare --workspace --check
+
   ci:
     desc: 整形チェック・lint・Quint の検査・Rust のテストをまとめて実行する
     cmds:
       - cargo fmt --all --check
+      - task: sqlx:check
       - cargo clippy --workspace --all-targets -- -D warnings
       - task: quint
       - task: test

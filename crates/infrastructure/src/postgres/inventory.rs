@@ -59,7 +59,7 @@ impl InventoryTx for PgInventoryTx {
         &mut self,
         product: &str,
     ) -> Result<LockedInventory, RepositoryError> {
-        let (next_id,): (i64,) = sqlx::query_as("SELECT nextval('reservation_ids')")
+        let next_id = sqlx::query_file_scalar!("sql/next_reservation_id.sql")
             .fetch_one(&mut *self.tx)
             .await
             .map_err(unavailable)?;
@@ -70,8 +70,7 @@ impl InventoryTx for PgInventoryTx {
     /// 行がないまま初めての入荷が 2 つ重なると、どちらも在庫 0 を読んで書き、片方の入荷が消える。
     /// 入荷が拒否されたらトランザクションごと取り消すので、在庫 0 の行は残らない
     async fn ensure_product(&mut self, product: &str) -> Result<(), RepositoryError> {
-        sqlx::query("INSERT INTO products (id, stock) VALUES ($1, 0) ON CONFLICT (id) DO NOTHING")
-            .bind(product)
+        sqlx::query_file!("sql/ensure_product.sql", product)
             .execute(&mut *self.tx)
             .await
             .map_err(unavailable)?;
@@ -80,13 +79,10 @@ impl InventoryTx for PgInventoryTx {
 
     /// 取り置きの商品を引く。取り置きの商品は変わらないので、ロックの前に読んでよい
     async fn product_of(&mut self, id: u64) -> Result<Option<String>, RepositoryError> {
-        let row: Option<(String,)> =
-            sqlx::query_as("SELECT product FROM reservations WHERE id = $1")
-                .bind(id as i64)
-                .fetch_optional(&mut *self.tx)
-                .await
-                .map_err(unavailable)?;
-        Ok(row.map(|(product,)| product))
+        sqlx::query_file_scalar!("sql/product_of_reservation.sql", id as i64)
+            .fetch_optional(&mut *self.tx)
+            .await
+            .map_err(unavailable)
     }
 
     /// 商品の在庫を書く。行は `lock` でロックした時点で必ずある。入荷では `ensure_product` が先に作る
@@ -95,12 +91,14 @@ impl InventoryTx for PgInventoryTx {
         inventory: &Inventory,
         product: &str,
     ) -> Result<(), RepositoryError> {
-        sqlx::query("UPDATE products SET stock = $2 WHERE id = $1")
-            .bind(product)
-            .bind(inventory.stock_of(product) as i64)
-            .execute(&mut *self.tx)
-            .await
-            .map_err(unavailable)?;
+        sqlx::query_file!(
+            "sql/save_stock.sql",
+            product,
+            inventory.stock_of(product) as i64
+        )
+        .execute(&mut *self.tx)
+        .await
+        .map_err(unavailable)?;
         Ok(())
     }
 
@@ -111,16 +109,15 @@ impl InventoryTx for PgInventoryTx {
         id: u64,
     ) -> Result<(), RepositoryError> {
         let reservation = &inventory.reservations()[&id];
-        sqlx::query(
-            "INSERT INTO reservations (id, owner, product, quantity, status, expires_at)
-             VALUES ($1, $2, $3, $4, $5, $6)",
+        sqlx::query_file!(
+            "sql/insert_reservation.sql",
+            id as i64,
+            reservation.owner,
+            reservation.product,
+            reservation.quantity as i64,
+            status_text(reservation.status),
+            reservation.expires_at as i64
         )
-        .bind(id as i64)
-        .bind(&reservation.owner)
-        .bind(&reservation.product)
-        .bind(reservation.quantity as i64)
-        .bind(status_text(reservation.status))
-        .bind(reservation.expires_at as i64)
         .execute(&mut *self.tx)
         .await
         .map_err(unavailable)?;
@@ -134,12 +131,14 @@ impl InventoryTx for PgInventoryTx {
         id: u64,
     ) -> Result<(), RepositoryError> {
         let reservation = &inventory.reservations()[&id];
-        sqlx::query("UPDATE reservations SET status = $1 WHERE id = $2")
-            .bind(status_text(reservation.status))
-            .bind(id as i64)
-            .execute(&mut *self.tx)
-            .await
-            .map_err(unavailable)?;
+        sqlx::query_file!(
+            "sql/update_reservation_status.sql",
+            status_text(reservation.status),
+            id as i64
+        )
+        .execute(&mut *self.tx)
+        .await
+        .map_err(unavailable)?;
         Ok(())
     }
 }
@@ -150,44 +149,42 @@ impl PgInventoryTx {
         product: &str,
         next_id: u64,
     ) -> Result<LockedInventory, RepositoryError> {
-        let stock: Option<(i64,)> =
-            sqlx::query_as("SELECT stock FROM products WHERE id = $1 FOR NO KEY UPDATE")
-                .bind(product)
-                .fetch_optional(&mut *self.tx)
-                .await
-                .map_err(unavailable)?;
+        let stock = sqlx::query_file_scalar!("sql/lock_product.sql", product)
+            .fetch_optional(&mut *self.tx)
+            .await
+            .map_err(unavailable)?;
         let stock = stock
-            .map(|(stock,)| (product.to_owned(), stock as u64))
+            .map(|stock| (product.to_owned(), stock as u64))
             .into_iter()
             .collect();
 
         // 行のロックを取った後の文で読む。上の SELECT の列に混ぜると、ロックを待つ前に評価されることがある
-        let (now,): (i64,) = sqlx::query_as("SELECT extract(epoch FROM clock_timestamp())::bigint")
+        let now = sqlx::query_file_scalar!("sql/current_time.sql")
             .fetch_one(&mut *self.tx)
             .await
             .map_err(unavailable)?;
 
-        let rows: Vec<(i64, String, String, i64, String, i64)> = sqlx::query_as(
-            "SELECT id, owner, product, quantity, status, expires_at FROM reservations WHERE product = $1",
-        )
-        .bind(product)
-        .fetch_all(&mut *self.tx)
-        .await.map_err(unavailable)?;
+        let rows = sqlx::query_file!("sql/reservations_of_product.sql", product)
+            .fetch_all(&mut *self.tx)
+            .await
+            .map_err(unavailable)?;
 
         let reservations = rows
             .into_iter()
-            .map(|(id, owner, product, quantity, status, expires_at)| {
-                let status = status_from_text(&status).ok_or_else(|| {
-                    sqlx::Error::Decode(format!("unknown reservation status: {status}").into())
+            .map(|row| {
+                let status = status_from_text(&row.status).ok_or_else(|| {
+                    sqlx::Error::Decode(
+                        format!("unknown reservation status: {}", row.status).into(),
+                    )
                 })?;
                 Ok((
-                    id as u64,
+                    row.id as u64,
                     Reservation {
-                        owner,
-                        product,
-                        quantity: quantity as u64,
+                        owner: row.owner,
+                        product: row.product,
+                        quantity: row.quantity as u64,
                         status,
-                        expires_at: expires_at as u64,
+                        expires_at: row.expires_at as u64,
                     },
                 ))
             })

@@ -15,7 +15,7 @@
 | `spec/expiry_clock.qnt` | 期限の判定に使う時刻を、いつ読むかのモデル。ロックの後に読めば、期限切れで他の人に渡った在庫を二重に使わないことを確かめる |
 | `crates/domain/` | 在庫と利用者の規則。HTTP も SQL も知らない。`tests/mbt/` の MBT で spec と照合する |
 | `crates/services/` | ユースケース。1 つの操作を 1 つのトランザクションにまとめ、判断はドメインに任せる。保存先は `ports.rs` の trait で受け取る。`tests/` はメモリ上の保存先で DB なしに確かめる |
-| `crates/infrastructure/` | `ports.rs` の trait を PostgreSQL で実装する。SQL と sqlx はここだけに書く |
+| `crates/infrastructure/` | `ports.rs` の trait を PostgreSQL で実装する。sqlx はここだけで使い、SQL は `sql/` に 1 クエリ 1 ファイルで置く |
 | `crates/http/` | axum による HTTP API。`routes/` にルーティングを話題ごとに置き、`error.rs` で状態コードと本文を決める |
 | `src/` | 各層をつないで起動するサーバー。`lib.rs` の `app` が PostgreSQL の実装を選ぶ。`config.rs` は環境変数の設定で、`DATABASE_URL` は必須、`BIND_ADDR` は省略時 `0.0.0.0:3000` |
 | `migrations/` | DB のテーブル定義 |
@@ -34,6 +34,7 @@ PostgreSQL の実装をつなぐのは、サーバーの `src/lib.rs` の `app` 
 - [Quint](https://quint.sh/docs/getting-started) 0.35
 - [Task](https://taskfile.dev/)
 - Docker (Compose v2)。API サーバーと API テストが PostgreSQL を使う
+- [sqlx-cli](https://crates.io/crates/sqlx-cli) 0.9。SQL を変えたときに使う。`cargo install sqlx-cli@0.9.1 --locked --no-default-features --features postgres,rustls` で入る
 
 ## 使い方
 
@@ -44,7 +45,13 @@ task ci       # 整形チェック・lint・Quint の検査・Rust のテスト�
 task quint    # Quint の仕様だけを検査
 task test     # Rust のテストを実行 (MBT は内部で quint を呼ぶ)
 task run      # .env を読んで localhost:3000 で API サーバーを起動。ログは RUST_LOG で絞れる
+task sqlx:prepare  # SQL を変えたら実行し、.sqlx の変更もコミットする
 ```
+
+SQL は sqlx の `query_file!` 系のマクロで読み込み、コンパイル時に DB のスキーマと照合します。
+列名の誤りや型の食い違いはコンパイルエラーになります。
+照合に使うクエリの型情報は `.sqlx/` にコミットしてあり、`DATABASE_URL` がなくてもビルドできます。
+`task ci` は、`.sqlx/` が今の SQL とスキーマに合っているかも確かめます。
 
 ## 利用者の登録
 

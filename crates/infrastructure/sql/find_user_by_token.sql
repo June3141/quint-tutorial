@@ -1,0 +1,3 @@
+SELECT id, admin
+FROM users
+WHERE token_hash = sha256(convert_to($1, 'UTF8'))

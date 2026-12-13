@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- gen_random_uuid は暗号論的な乱数から作られる。2 つつなげて 244 ビットにする。\n-- ON CONFLICT DO NOTHING で既存の利用者を上書きしない。上書きするとトークンが入れ替わり、なりすましになる\nWITH issued AS (\n    SELECT replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '') AS token\n)\nINSERT INTO users (id, token_hash, admin)\nSELECT $1, sha256(convert_to(token, 'UTF8')), $2\nFROM issued\nON CONFLICT (id) DO NOTHING\nRETURNING (SELECT token FROM issued) AS \"token!\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "token!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "28f21baaad87220e0021eec14b82b080a0b382f423ae19acdc470ca3015fe8e5"
+}
