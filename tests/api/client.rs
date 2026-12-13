@@ -13,7 +13,7 @@ pub const ADMIN: &str = "admin-token";
 pub const ALICE: &str = "alice-token";
 pub const BOB: &str = "bob-token";
 
-/// 準備の補助関数が使う商品。経路では `/products/apple` と直接書く
+/// 準備の補助関数が使う商品。リクエストのパスでは `/products/apple` と直接書く
 pub const PRODUCT: &str = "apple";
 
 /// 利用者を登録したアプリを作る。トークンは平文では保存せず、SHA-256 だけを持つ

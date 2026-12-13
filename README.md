@@ -15,7 +15,7 @@
 | `src/domain/` | 在庫と利用者の規則。HTTP も SQL も知らず、MBT で spec と照合する |
 | `src/services/` | ユースケース。1 つの操作を 1 つのトランザクションにまとめ、判断はドメインに任せる |
 | `src/infrastructure/` | PostgreSQL への接続とリポジトリ。SQL はここだけに書く |
-| `src/api/` | axum による HTTP API。`routes/` に経路を話題ごとに置き、`error.rs` で状態コードと本文を決める |
+| `src/api/` | axum による HTTP API。`routes/` にルーティングを話題ごとに置き、`error.rs` で状態コードと本文を決める |
 | `src/config.rs` | 環境変数から読む設定。`DATABASE_URL` は必須、`BIND_ADDR` は省略時 `0.0.0.0:3000` |
 | `migrations/` | DB のテーブル定義 |
 | `tests/mbt/` | 仕様から生成した操作列で実装を検査する MBT |
@@ -25,7 +25,7 @@
 
 `src/` の依存の向きは `api` → `services` → `domain` と `infrastructure` です。
 `domain` はどこにも依存しません。
-新しい API は、`domain` に規則、`services` にユースケース、`api/routes/` に経路を足して作ります。
+新しい API は、`domain` に規則、`services` にユースケース、`api/routes/` にエンドポイントを足して作ります。
 
 ## 必要なもの
 
