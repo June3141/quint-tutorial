@@ -1840,19 +1840,60 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 name = "stock-reservation-api"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "axum",
  "http-body-util",
- "quint-connect",
- "serde",
  "serde_json",
  "sqlx",
+ "stock-reservation-domain",
+ "stock-reservation-http",
+ "stock-reservation-infrastructure",
+ "stock-reservation-services",
  "thiserror",
  "tokio",
  "tower",
  "tower-http",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "stock-reservation-domain"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "quint-connect",
+ "serde",
+ "thiserror",
+]
+
+[[package]]
+name = "stock-reservation-http"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "serde",
+ "serde_json",
+ "stock-reservation-domain",
+ "stock-reservation-services",
+ "tracing",
+]
+
+[[package]]
+name = "stock-reservation-infrastructure"
+version = "0.1.0"
+dependencies = [
+ "sqlx",
+ "stock-reservation-domain",
+ "stock-reservation-services",
+]
+
+[[package]]
+name = "stock-reservation-services"
+version = "0.1.0"
+dependencies = [
+ "stock-reservation-domain",
+ "thiserror",
+ "tokio",
 ]
 
 [[package]]

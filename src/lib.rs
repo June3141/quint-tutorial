@@ -1,23 +1,25 @@
-//! 在庫取り置き API。依存の向きは api → services → domain と、infrastructure → services → domain で、
-//! domain はどこにも依存しない。spec と MBT で照合するのは domain だけ
-pub mod api;
+//! 在庫取り置き API のサーバー。層ごとのクレートを組み立てる。
+//! 依存の向きは http → services → domain と、infrastructure → services → domain で、
+//! 各クレートの Cargo.toml に書いた依存しか使えないので、向きはコンパイラが守る
 pub mod config;
-pub mod domain;
-pub mod infrastructure;
-pub mod services;
 pub mod telemetry;
+
+pub use stock_reservation_domain as domain;
+pub use stock_reservation_http as http;
+pub use stock_reservation_infrastructure as infrastructure;
+pub use stock_reservation_services as services;
 
 use axum::Router;
 use sqlx::PgPool;
 
-use api::AppState;
+use http::AppState;
 use infrastructure::postgres::{PgInventoryUnitOfWork, PgUserRepository};
 use services::inventory::InventoryService;
 use services::users::UserService;
 
 /// PostgreSQL の実装をつないだアプリを組み立てる。層の実装を選ぶのはここだけ
 pub fn app(pool: PgPool) -> Router {
-    api::router(AppState::new(
+    http::router(AppState::new(
         InventoryService::new(PgInventoryUnitOfWork::new(pool.clone())),
         UserService::new(PgUserRepository::new(pool)),
     ))

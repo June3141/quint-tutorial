@@ -1,0 +1,13 @@
+# ユースケース。保存先は trait で受け取るので、sqlx に依存させない
+[package]
+name = "stock-reservation-services"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+stock-reservation-domain.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
