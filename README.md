@@ -61,6 +61,11 @@ SQL は sqlx の `query_file!` 系のマクロで読み込み、コンパイル�
 最初の管理者だけは DB に直接登録し、それ以降の利用者は管理者が `POST /users` で登録します。
 トークンは平文では保存せず、SHA-256 だけを持ちます。
 `POST /users` が返すトークンは、その応答でしか見られません。
+トークンを失くしたり漏れたりしたら、`POST /users/{id}/token` で再発行します。
+本人か管理者が呼べ、古いトークンはその時点で使えなくなります。
+管理者は `DELETE /users/{id}` で利用者を削除できます。自分自身は削除できません。
+削除した利用者は認証できず、同じ ID では登録し直せません。
+その人の取り置きは残り、期限が来れば販売可能数に戻ります。
 
 ```bash
 docker compose exec postgres psql -U postgres -d stock_reservation -c \
