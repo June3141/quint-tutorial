@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 pub use error::InventoryError;
 pub use reservation::{Reservation, Status};
 
+use crate::user::UserId;
+
 // 在庫は PostgreSQL の BIGINT (i64) に保存するので、u64 の全域は使えない
 pub const MAX_STOCK: u64 = i64::MAX as u64;
 
@@ -81,7 +83,7 @@ impl Inventory {
 
     pub fn reserve(
         &mut self,
-        user: &str,
+        user: &UserId,
         product: &str,
         quantity: u64,
         now: u64,
@@ -103,7 +105,7 @@ impl Inventory {
         self.reservations.insert(
             id,
             Reservation {
-                owner: user.to_owned(),
+                owner: user.clone(),
                 product: product.to_owned(),
                 quantity,
                 status: Status::Reserved,
@@ -116,10 +118,10 @@ impl Inventory {
     }
 
     /// 持ち主以外には、存在しない ID と同じく NotFound を返す。ID の存在も状態も教えない
-    pub fn reservation(&self, user: &str, id: u64) -> Result<&Reservation, InventoryError> {
+    pub fn reservation(&self, user: &UserId, id: u64) -> Result<&Reservation, InventoryError> {
         self.reservations
             .get(&id)
-            .filter(|reservation| reservation.owner == user)
+            .filter(|reservation| &reservation.owner == user)
             .ok_or(InventoryError::NotFound { id })
     }
 
@@ -127,14 +129,14 @@ impl Inventory {
     /// 持ち主を後に回すと、他人の取り置きの状態や期限を NotReserved や Expired で漏らす
     fn reserved_mut(
         &mut self,
-        user: &str,
+        user: &UserId,
         id: u64,
         now: u64,
     ) -> Result<&mut Reservation, InventoryError> {
         let reservation = self
             .reservations
             .get_mut(&id)
-            .filter(|reservation| reservation.owner == user)
+            .filter(|reservation| &reservation.owner == user)
             .ok_or(InventoryError::NotFound { id })?;
 
         if reservation.status != Status::Reserved {
@@ -150,7 +152,7 @@ impl Inventory {
         Ok(reservation)
     }
 
-    pub fn confirm(&mut self, user: &str, id: u64, now: u64) -> Result<(), InventoryError> {
+    pub fn confirm(&mut self, user: &UserId, id: u64, now: u64) -> Result<(), InventoryError> {
         let reservation = self.reserved_mut(user, id, now)?;
         reservation.status = Status::Confirmed;
         let quantity = reservation.quantity;
@@ -164,7 +166,7 @@ impl Inventory {
         Ok(())
     }
 
-    pub fn cancel(&mut self, user: &str, id: u64, now: u64) -> Result<(), InventoryError> {
+    pub fn cancel(&mut self, user: &UserId, id: u64, now: u64) -> Result<(), InventoryError> {
         let reservation = self.reserved_mut(user, id, now)?;
         reservation.status = Status::Cancelled;
         Ok(())

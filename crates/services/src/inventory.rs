@@ -139,7 +139,7 @@ impl<U: InventoryUnitOfWork> InventoryService<U> {
         let mut tx = self.unit_of_work.begin().await?;
         let locked = lock_reservation_product(&mut tx, id).await?;
 
-        let reservation = locked.inventory.reservation(actor.id.as_str(), id)?;
+        let reservation = locked.inventory.reservation(&actor.id, id)?;
         Ok(ReservationView {
             id,
             product: reservation.product.clone(),
@@ -152,9 +152,7 @@ impl<U: InventoryUnitOfWork> InventoryService<U> {
         let mut tx = self.unit_of_work.begin().await?;
         let mut locked = lock_reservation_product(&mut tx, id).await?;
 
-        locked
-            .inventory
-            .confirm(actor.id.as_str(), id, locked.now)?;
+        locked.inventory.confirm(&actor.id, id, locked.now)?;
 
         let product = &locked.inventory.reservations()[&id].product;
         tx.save_stock(&locked.inventory, product).await?;
@@ -167,7 +165,7 @@ impl<U: InventoryUnitOfWork> InventoryService<U> {
         let mut tx = self.unit_of_work.begin().await?;
         let mut locked = lock_reservation_product(&mut tx, id).await?;
 
-        locked.inventory.cancel(actor.id.as_str(), id, locked.now)?;
+        locked.inventory.cancel(&actor.id, id, locked.now)?;
 
         tx.update_reservation_status(&locked.inventory, id).await?;
         tx.commit().await?;
@@ -181,12 +179,9 @@ async fn reserve_in(
     request: &ReservationRequest,
 ) -> Result<u64, ServiceError> {
     let mut locked = tx.lock_for_reserve(&request.product).await?;
-    let id = locked.inventory.reserve(
-        actor.id.as_str(),
-        &request.product,
-        request.quantity,
-        locked.now,
-    )?;
+    let id = locked
+        .inventory
+        .reserve(&actor.id, &request.product, request.quantity, locked.now)?;
     tx.insert_reservation(&locked.inventory, id).await?;
     Ok(id)
 }
