@@ -54,6 +54,15 @@ impl InventoryTx for PgInventoryTx {
         self.lock_with_next_id(product, 0).await
     }
 
+    /// 行がない商品はロックできないが、それでよい。取り置きは販売可能数 0 で拒否され、行を作るのは入荷だけなので
+    async fn acquire(&mut self, product: &str) -> Result<(), RepositoryError> {
+        sqlx::query_file_scalar!("sql/lock_product.sql", product)
+            .fetch_optional(&mut *self.tx)
+            .await
+            .map_err(unavailable)?;
+        Ok(())
+    }
+
     /// 取り置き用の `lock`。次の ID をシーケンスから取る。取り置きが拒否されても ID は戻らないので、ID は飛ぶことがある
     async fn lock_for_reserve(
         &mut self,

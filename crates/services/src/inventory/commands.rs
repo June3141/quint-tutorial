@@ -76,7 +76,7 @@ impl<U: InventoryUnitOfWork> InventoryCommands<U> {
         products.sort_unstable();
         products.dedup();
         for product in products {
-            tx.lock(product).await?;
+            tx.acquire(product).await?;
         }
 
         let mut ids = Vec::with_capacity(requests.len());
