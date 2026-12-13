@@ -3,21 +3,25 @@ use axum::{
     http::{header, request::Parts},
 };
 
-use crate::api::ApiError;
+use crate::api::{ApiError, AppState};
 use crate::domain::user::User;
+use crate::services::ports::{InventoryUnitOfWork, UserRepository};
 use crate::services::users::UserService;
 
 /// `Authorization: Bearer <token>` で識別した利用者。ハンドラの引数に置くと、トークンがなければ 401 で止まる
 pub struct CurrentUser(pub User);
 
-impl<S> FromRequestParts<S> for CurrentUser
+impl<I, U> FromRequestParts<AppState<I, U>> for CurrentUser
 where
-    S: Send + Sync,
-    UserService: FromRef<S>,
+    I: InventoryUnitOfWork,
+    U: UserRepository,
 {
     type Rejection = ApiError;
 
-    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState<I, U>,
+    ) -> Result<Self, ApiError> {
         let token = parts
             .headers
             .get(header::AUTHORIZATION)

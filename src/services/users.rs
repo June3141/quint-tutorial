@@ -1,21 +1,19 @@
-use sqlx::PgPool;
-
 use super::ServiceError;
+use super::ports::{RepositoryError, UserRepository};
 use crate::domain::user::{Role, User, UserError, UserId};
-use crate::infrastructure::repositories::UserRepository;
 
 #[derive(Clone)]
-pub struct UserService {
-    pool: PgPool,
+pub struct UserService<R> {
+    users: R,
 }
 
-impl UserService {
-    pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+impl<R: UserRepository> UserService<R> {
+    pub fn new(users: R) -> Self {
+        Self { users }
     }
 
     pub async fn authenticate(&self, token: &str) -> Result<Option<User>, ServiceError> {
-        Ok(UserRepository::new(&self.pool).find_by_token(token).await?)
+        Ok(self.users.find_by_token(token).await?)
     }
 
     /// 管理者だけが利用者を登録できる。トークンは登録時の戻り値でだけ渡す。
@@ -29,10 +27,10 @@ impl UserService {
         require_admin(actor)?;
         let id = UserId::parse(id)?;
 
-        UserRepository::new(&self.pool)
-            .insert(&id, role)
-            .await?
-            .ok_or(UserError::AlreadyExists.into())
+        match self.users.register(&id, role).await {
+            Err(RepositoryError::Conflict) => Err(UserError::AlreadyExists.into()),
+            result => Ok(result?),
+        }
     }
 }
 

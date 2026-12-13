@@ -1,5 +1,6 @@
 use thiserror::Error;
 
+use super::ports::RepositoryError;
 use crate::domain::inventory::InventoryError;
 use crate::domain::user::UserError;
 
@@ -13,6 +14,6 @@ pub enum ServiceError {
     Forbidden,
     #[error("at most {max} items can be reserved at once")]
     TooManyItems { max: usize },
-    #[error("database error")]
-    Database(#[from] sqlx::Error),
+    #[error("repository error")]
+    Repository(#[from] RepositoryError),
 }

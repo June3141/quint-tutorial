@@ -1,10 +1,8 @@
-use sqlx::PgPool;
-
 use super::ServiceError;
+use super::ports::{InventoryTx, InventoryUnitOfWork, LockedInventory};
 use super::users::require_admin;
 use crate::domain::inventory::{InventoryError, Reservation, Status};
 use crate::domain::user::User;
-use crate::infrastructure::repositories::{InventoryRepository, LockedInventory};
 
 /// まとめての取り置きで、1 回に書ける商品の数。超えると 1 つのリクエストが多数の行のロックを長く持ち、他の取り置きを止められる
 pub const MAX_BATCH_ITEMS: usize = 100;
@@ -50,19 +48,19 @@ pub struct ReservationView {
 }
 
 #[derive(Clone)]
-pub struct InventoryService {
-    pool: PgPool,
+pub struct InventoryService<U> {
+    unit_of_work: U,
 }
 
-impl InventoryService {
-    pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+impl<U: InventoryUnitOfWork> InventoryService<U> {
+    pub fn new(unit_of_work: U) -> Self {
+        Self { unit_of_work }
     }
 
     /// 入荷したことのない商品も在庫 0 として返す。spec が在庫のない商品を在庫 0 と扱うのに合わせる
     pub async fn product(&self, product: &str) -> Result<ProductStock, ServiceError> {
-        let mut tx = self.pool.begin().await?;
-        let locked = InventoryRepository::new(&mut tx).lock(product).await?;
+        let mut tx = self.unit_of_work.begin().await?;
+        let locked = tx.lock(product).await?;
 
         Ok(ProductStock {
             stock: locked.inventory.stock_of(product),
@@ -78,14 +76,13 @@ impl InventoryService {
     ) -> Result<(), ServiceError> {
         require_admin(actor)?;
 
-        let mut tx = self.pool.begin().await?;
-        let mut repo = InventoryRepository::new(&mut tx);
-        repo.ensure_product(product).await?;
-        let mut locked = repo.lock(product).await?;
+        let mut tx = self.unit_of_work.begin().await?;
+        tx.ensure_product(product).await?;
+        let mut locked = tx.lock(product).await?;
 
         locked.inventory.restock(product, quantity)?;
 
-        repo.save_stock(&locked.inventory, product).await?;
+        tx.save_stock(&locked.inventory, product).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -95,8 +92,8 @@ impl InventoryService {
         actor: &User,
         request: &ReservationRequest,
     ) -> Result<u64, ServiceError> {
-        let mut tx = self.pool.begin().await?;
-        let id = reserve_in(&mut InventoryRepository::new(&mut tx), actor, request).await?;
+        let mut tx = self.unit_of_work.begin().await?;
+        let id = reserve_in(&mut tx, actor, request).await?;
         tx.commit().await?;
         Ok(id)
     }
@@ -116,20 +113,19 @@ impl InventoryService {
             });
         }
 
-        let mut tx = self.pool.begin().await?;
-        let mut repo = InventoryRepository::new(&mut tx);
+        let mut tx = self.unit_of_work.begin().await?;
         // spec/lock_order.qnt のとおり、商品の名前の順に先にロックを取る。
         // 書かれた順に取ると、逆の順番で書いたリクエストと互いのロックを待ってデッドロックする
         let mut products: Vec<&str> = requests.iter().map(|r| r.product.as_str()).collect();
         products.sort_unstable();
         products.dedup();
         for product in products {
-            repo.lock(product).await?;
+            tx.lock(product).await?;
         }
 
         let mut ids = Vec::with_capacity(requests.len());
         for request in requests {
-            ids.push(reserve_in(&mut repo, actor, request).await?);
+            ids.push(reserve_in(&mut tx, actor, request).await?);
         }
         tx.commit().await?;
         Ok(ids)
@@ -140,8 +136,8 @@ impl InventoryService {
         actor: &User,
         id: u64,
     ) -> Result<ReservationView, ServiceError> {
-        let mut tx = self.pool.begin().await?;
-        let locked = lock_reservation_product(&mut InventoryRepository::new(&mut tx), id).await?;
+        let mut tx = self.unit_of_work.begin().await?;
+        let locked = lock_reservation_product(&mut tx, id).await?;
 
         let reservation = locked.inventory.reservation(actor.id.as_str(), id)?;
         Ok(ReservationView {
@@ -153,60 +149,56 @@ impl InventoryService {
     }
 
     pub async fn confirm(&self, actor: &User, id: u64) -> Result<(), ServiceError> {
-        let mut tx = self.pool.begin().await?;
-        let mut repo = InventoryRepository::new(&mut tx);
-        let mut locked = lock_reservation_product(&mut repo, id).await?;
+        let mut tx = self.unit_of_work.begin().await?;
+        let mut locked = lock_reservation_product(&mut tx, id).await?;
 
         locked
             .inventory
             .confirm(actor.id.as_str(), id, locked.now)?;
 
         let product = &locked.inventory.reservations()[&id].product;
-        repo.save_stock(&locked.inventory, product).await?;
-        repo.update_reservation_status(&locked.inventory, id)
-            .await?;
+        tx.save_stock(&locked.inventory, product).await?;
+        tx.update_reservation_status(&locked.inventory, id).await?;
         tx.commit().await?;
         Ok(())
     }
 
     pub async fn cancel(&self, actor: &User, id: u64) -> Result<(), ServiceError> {
-        let mut tx = self.pool.begin().await?;
-        let mut repo = InventoryRepository::new(&mut tx);
-        let mut locked = lock_reservation_product(&mut repo, id).await?;
+        let mut tx = self.unit_of_work.begin().await?;
+        let mut locked = lock_reservation_product(&mut tx, id).await?;
 
         locked.inventory.cancel(actor.id.as_str(), id, locked.now)?;
 
-        repo.update_reservation_status(&locked.inventory, id)
-            .await?;
+        tx.update_reservation_status(&locked.inventory, id).await?;
         tx.commit().await?;
         Ok(())
     }
 }
 
 async fn reserve_in(
-    repo: &mut InventoryRepository<'_>,
+    tx: &mut impl InventoryTx,
     actor: &User,
     request: &ReservationRequest,
 ) -> Result<u64, ServiceError> {
-    let mut locked = repo.lock_for_reserve(&request.product).await?;
+    let mut locked = tx.lock_for_reserve(&request.product).await?;
     let id = locked.inventory.reserve(
         actor.id.as_str(),
         &request.product,
         request.quantity,
         locked.now,
     )?;
-    repo.insert_reservation(&locked.inventory, id).await?;
+    tx.insert_reservation(&locked.inventory, id).await?;
     Ok(id)
 }
 
 /// 取り置きの商品の行をロックして読む。取り置きがなければ、持ち主の確認と同じ NotFound を返す
 async fn lock_reservation_product(
-    repo: &mut InventoryRepository<'_>,
+    tx: &mut impl InventoryTx,
     id: u64,
 ) -> Result<LockedInventory, ServiceError> {
-    let product = repo
+    let product = tx
         .product_of(id)
         .await?
         .ok_or(InventoryError::NotFound { id })?;
-    Ok(repo.lock(&product).await?)
+    Ok(tx.lock(&product).await?)
 }
