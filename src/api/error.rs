@@ -1,0 +1,86 @@
+use axum::{
+    Json,
+    http::{StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use serde_json::json;
+
+use crate::domain::inventory::InventoryError;
+use crate::domain::user::UserError;
+use crate::services::ServiceError;
+
+/// ハンドラが返す失敗。状態コードと本文の形はここだけで決める
+#[derive(Debug)]
+pub enum ApiError {
+    Unauthorized,
+    App(ServiceError),
+}
+
+impl From<ServiceError> for ApiError {
+    fn from(error: ServiceError) -> Self {
+        Self::App(error)
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let error = match self {
+            Self::Unauthorized => {
+                return (
+                    StatusCode::UNAUTHORIZED,
+                    [(header::WWW_AUTHENTICATE, "Bearer")],
+                    Json(json!({ "error": "missing or invalid token" })),
+                )
+                    .into_response();
+            }
+            Self::App(error) => error,
+        };
+
+        match &error {
+            ServiceError::Inventory(inventory) => {
+                let (status, code) = inventory_code(inventory);
+                coded_error(status, code, error.to_string())
+            }
+            ServiceError::User(UserError::InvalidUserId) => {
+                coded_error(StatusCode::BAD_REQUEST, "InvalidUserId", error.to_string())
+            }
+            ServiceError::User(UserError::AlreadyExists) => {
+                coded_error(StatusCode::CONFLICT, "UserExists", error.to_string())
+            }
+            ServiceError::TooManyItems { .. } => {
+                coded_error(StatusCode::BAD_REQUEST, "TooManyItems", error.to_string())
+            }
+            ServiceError::Forbidden => (
+                StatusCode::FORBIDDEN,
+                Json(json!({ "error": error.to_string() })),
+            )
+                .into_response(),
+            // 接続先や SQL が漏れないよう、詳細はログにだけ出す
+            ServiceError::Database(source) => {
+                tracing::error!(error = %source, "database error");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "error": "internal server error" })),
+                )
+                    .into_response()
+            }
+        }
+    }
+}
+
+// code は spec の Outcome と同じ名前にする。変えるとクライアントと spec の対応が切れる
+fn inventory_code(error: &InventoryError) -> (StatusCode, &'static str) {
+    match error {
+        InventoryError::AvailableShortage { .. } => (StatusCode::CONFLICT, "AvailableShortage"),
+        InventoryError::InvalidQuantity => (StatusCode::BAD_REQUEST, "InvalidQuantity"),
+        InventoryError::NotFound { .. } => (StatusCode::NOT_FOUND, "NotFound"),
+        InventoryError::NotReserved { .. } => (StatusCode::CONFLICT, "NotReserved"),
+        InventoryError::StockLimitExceeded { .. } => (StatusCode::CONFLICT, "StockLimitExceeded"),
+        InventoryError::Expired { .. } => (StatusCode::CONFLICT, "Expired"),
+    }
+}
+
+/// 拒否の本文。`code` はクライアントが分岐に使う固定の名前、`error` は人が読む説明
+fn coded_error(status: StatusCode, code: &str, message: String) -> Response {
+    (status, Json(json!({ "code": code, "error": message }))).into_response()
+}

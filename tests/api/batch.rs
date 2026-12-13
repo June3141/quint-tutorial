@@ -1,7 +1,7 @@
 use axum::http::StatusCode;
 use serde_json::json;
 use sqlx::PgPool;
-use stock_reservation_api::http::MAX_BATCH_ITEMS;
+use stock_reservation_api::services::inventory::MAX_BATCH_ITEMS;
 
 use crate::client::{ALICE, app, restock, send, send_as, warm_up};
 

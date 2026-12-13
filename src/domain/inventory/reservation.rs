@@ -16,7 +16,6 @@ pub struct Reservation {
 }
 
 impl Reservation {
-    /// 取り置き中で、まだ期限が来ていない
     pub fn is_active(&self, now: u64) -> bool {
         self.status == Status::Reserved && now < self.expires_at
     }

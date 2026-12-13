@@ -6,14 +6,14 @@ use axum::{
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use stock_reservation_api::http;
+use stock_reservation_api::api::{self, AppState};
 use tower::ServiceExt;
 
 pub const ADMIN: &str = "admin-token";
 pub const ALICE: &str = "alice-token";
 pub const BOB: &str = "bob-token";
 
-/// 準備の補助関数が使う商品。経路では `/products/apple` と直接書く
+/// 準備の補助関数が使う商品。リクエストのパスでは `/products/apple` と直接書く
 pub const PRODUCT: &str = "apple";
 
 /// 利用者を登録したアプリを作る。トークンは平文では保存せず、SHA-256 だけを持つ
@@ -31,7 +31,7 @@ pub async fn app(pool: PgPool) -> Router {
     .await
     .unwrap();
 
-    http::router(pool)
+    api::router(AppState::new(pool))
 }
 
 /// 管理者として送る。入荷も取り置きもできるので、認証が主題でないテストはこれを使う

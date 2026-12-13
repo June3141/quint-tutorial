@@ -12,14 +12,20 @@
 | `spec/inventory_test.qnt` | 不変条件、ランダム探索の手順、ストーリーごとのテスト。MBT もこのファイルを使う |
 | `spec/concurrent_operations.qnt` | 入荷・取り置き・確定・取り消しが同時に走るモデル。ロックで更新の消失・売り越し・二重出荷を防げることを確かめる |
 | `spec/lock_order.qnt` | 複数の商品をまとめて取り置くときに、商品のロックを取る順番のモデル。名前の順に取ればデッドロックしないことを確かめる |
-| `src/domain/` | 在庫取り置きのドメインロジック |
-| `src/http.rs` | axum による HTTP API |
-| `src/db.rs` | PostgreSQL への読み書き |
+| `src/domain/` | 在庫と利用者の規則。HTTP も SQL も知らず、MBT で spec と照合する |
+| `src/services/` | ユースケース。1 つの操作を 1 つのトランザクションにまとめ、判断はドメインに任せる |
+| `src/infrastructure/` | PostgreSQL への接続とリポジトリ。SQL はここだけに書く |
+| `src/api/` | axum による HTTP API。`routes/` にルーティングを話題ごとに置き、`error.rs` で状態コードと本文を決める |
+| `src/config.rs` | 環境変数から読む設定。`DATABASE_URL` は必須、`BIND_ADDR` は省略時 `0.0.0.0:3000` |
 | `migrations/` | DB のテーブル定義 |
 | `tests/mbt/` | 仕様から生成した操作列で実装を検査する MBT |
 | `tests/api/` | HTTP 越しの API テスト |
 
 各 spec の検査用モジュールは、同じ名前に `_test` を付けたファイルにあります。
+
+`src/` の依存の向きは `api` → `services` → `domain` と `infrastructure` です。
+`domain` はどこにも依存しません。
+新しい API は、`domain` に規則、`services` にユースケース、`api/routes/` にエンドポイントを足して作ります。
 
 ## 必要なもの
 
