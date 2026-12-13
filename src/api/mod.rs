@@ -8,7 +8,9 @@ use axum::Router;
 pub use error::ApiError;
 pub use state::AppState;
 
-pub fn router(state: AppState) -> Router {
+use crate::services::ports::{InventoryUnitOfWork, UserRepository};
+
+pub fn router<I: InventoryUnitOfWork, U: UserRepository>(state: AppState<I, U>) -> Router {
     Router::new()
         .merge(routes::health::router())
         .merge(routes::users::router())

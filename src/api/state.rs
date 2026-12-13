@@ -1,32 +1,30 @@
 use axum::extract::FromRef;
-use sqlx::PgPool;
 
 use crate::services::inventory::InventoryService;
+use crate::services::ports::{InventoryUnitOfWork, UserRepository};
 use crate::services::users::UserService;
 
+// 保存先の型を引数にして、api が infrastructure を名指ししないようにする。組み立ては lib.rs の `app` が行う
 #[derive(Clone)]
-pub struct AppState {
-    inventory: InventoryService,
-    users: UserService,
+pub struct AppState<I, U> {
+    inventory: InventoryService<I>,
+    users: UserService<U>,
 }
 
-impl AppState {
-    pub fn new(pool: PgPool) -> Self {
-        Self {
-            inventory: InventoryService::new(pool.clone()),
-            users: UserService::new(pool),
-        }
+impl<I: InventoryUnitOfWork, U: UserRepository> AppState<I, U> {
+    pub fn new(inventory: InventoryService<I>, users: UserService<U>) -> Self {
+        Self { inventory, users }
     }
 }
 
-impl FromRef<AppState> for InventoryService {
-    fn from_ref(state: &AppState) -> Self {
+impl<I: Clone, U> FromRef<AppState<I, U>> for InventoryService<I> {
+    fn from_ref(state: &AppState<I, U>) -> Self {
         state.inventory.clone()
     }
 }
 
-impl FromRef<AppState> for UserService {
-    fn from_ref(state: &AppState) -> Self {
+impl<I, U: Clone> FromRef<AppState<I, U>> for UserService<U> {
+    fn from_ref(state: &AppState<I, U>) -> Self {
         state.users.clone()
     }
 }

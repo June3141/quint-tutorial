@@ -1,6 +1,5 @@
 use std::process::ExitCode;
 
-use stock_reservation_api::api::{self, AppState};
 use stock_reservation_api::config::Config;
 use stock_reservation_api::infrastructure::database;
 use stock_reservation_api::telemetry;
@@ -35,7 +34,7 @@ async fn main() -> ExitCode {
     };
     tracing::info!("listening on {}", config.bind_addr);
 
-    let app = api::router(AppState::new(pool)).layer(TraceLayer::new_for_http());
+    let app = stock_reservation_api::app(pool).layer(TraceLayer::new_for_http());
     if let Err(error) = axum::serve(listener, app).await {
         eprintln!("server error: {error}");
         return ExitCode::FAILURE;

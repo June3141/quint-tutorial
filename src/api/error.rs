@@ -56,8 +56,8 @@ impl IntoResponse for ApiError {
             )
                 .into_response(),
             // 接続先や SQL が漏れないよう、詳細はログにだけ出す
-            ServiceError::Database(source) => {
-                tracing::error!(error = %source, "database error");
+            ServiceError::Repository(source) => {
+                tracing::error!(error = %source, "repository error");
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Json(json!({ "error": "internal server error" })),

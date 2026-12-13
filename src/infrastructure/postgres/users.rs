@@ -1,24 +1,30 @@
 use sqlx::PgPool;
 
+use super::unavailable;
 use crate::domain::user::{Role, User, UserId};
+use crate::services::ports::{RepositoryError, UserRepository};
 
-/// 利用者の読み書き。トークンは平文で持たず、SHA-256 だけを保存して照合も DB 側でハッシュして行う
-pub struct UserRepository<'p> {
-    pool: &'p PgPool,
+/// トークンは平文で持たず、SHA-256 だけを保存して照合も DB 側でハッシュして行う
+#[derive(Clone)]
+pub struct PgUserRepository {
+    pool: PgPool,
 }
 
-impl<'p> UserRepository<'p> {
-    pub fn new(pool: &'p PgPool) -> Self {
+impl PgUserRepository {
+    pub fn new(pool: PgPool) -> Self {
         Self { pool }
     }
+}
 
-    pub async fn find_by_token(&self, token: &str) -> Result<Option<User>, sqlx::Error> {
+impl UserRepository for PgUserRepository {
+    async fn find_by_token(&self, token: &str) -> Result<Option<User>, RepositoryError> {
         let row: Option<(String, bool)> = sqlx::query_as(
             "SELECT id, admin FROM users WHERE token_hash = sha256(convert_to($1, 'UTF8'))",
         )
         .bind(token)
-        .fetch_optional(self.pool)
-        .await?;
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(unavailable)?;
 
         Ok(row.map(|(id, admin)| User {
             id: UserId::restore(id),
@@ -26,9 +32,8 @@ impl<'p> UserRepository<'p> {
         }))
     }
 
-    /// 利用者を登録し、発行したトークンを返す。同じ ID がすでにいれば何もせず `None` を返す。
-    /// 上書きすると既存の利用者のトークンが入れ替わり、登録した人がその利用者になりすませる
-    pub async fn insert(&self, id: &UserId, role: Role) -> Result<Option<String>, sqlx::Error> {
+    // ON CONFLICT DO NOTHING で既存の利用者を上書きしない。上書きするとトークンが入れ替わり、なりすましになる
+    async fn register(&self, id: &UserId, role: Role) -> Result<String, RepositoryError> {
         // gen_random_uuid は暗号論的な乱数から作られる。2 つつなげて 244 ビットにする
         sqlx::query_scalar(
             "WITH issued AS (
@@ -41,7 +46,9 @@ impl<'p> UserRepository<'p> {
         )
         .bind(id.as_str())
         .bind(role.is_admin())
-        .fetch_optional(self.pool)
+        .fetch_optional(&self.pool)
         .await
+        .map_err(unavailable)?
+        .ok_or(RepositoryError::Conflict)
     }
 }

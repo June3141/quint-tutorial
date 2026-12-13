@@ -9,11 +9,12 @@ use serde::{Deserialize, Serialize};
 use crate::api::extract::{CurrentUser, JsonBody, PathParam};
 use crate::api::{ApiError, AppState};
 use crate::services::inventory::InventoryService;
+use crate::services::ports::{InventoryUnitOfWork, UserRepository};
 
-pub fn router() -> Router<AppState> {
+pub fn router<I: InventoryUnitOfWork, U: UserRepository>() -> Router<AppState<I, U>> {
     Router::new()
-        .route("/products/{product}", get(get_product))
-        .route("/products/{product}/restock", post(restock))
+        .route("/products/{product}", get(get_product::<I>))
+        .route("/products/{product}/restock", post(restock::<I>))
 }
 
 #[derive(Serialize)]
@@ -22,9 +23,9 @@ struct ProductResponse {
     available: u64,
 }
 
-async fn get_product(
+async fn get_product<I: InventoryUnitOfWork>(
     _user: CurrentUser,
-    State(inventory): State<InventoryService>,
+    State(inventory): State<InventoryService<I>>,
     PathParam(product): PathParam<String>,
 ) -> Result<Json<ProductResponse>, ApiError> {
     let stock = inventory.product(&product).await?;
@@ -40,9 +41,9 @@ struct RestockRequest {
     quantity: u64,
 }
 
-async fn restock(
+async fn restock<I: InventoryUnitOfWork>(
     CurrentUser(actor): CurrentUser,
-    State(inventory): State<InventoryService>,
+    State(inventory): State<InventoryService<I>>,
     PathParam(product): PathParam<String>,
     JsonBody(request): JsonBody<RestockRequest>,
 ) -> Result<StatusCode, ApiError> {
