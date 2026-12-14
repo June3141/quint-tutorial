@@ -44,6 +44,7 @@ tasks:
       - quint test {{.OPERATIONS_SPEC}} --main={{.OPERATIONS_SHARED_COUNTER}}
       - quint test {{.LOCK_ORDER_SPEC}} --main=lockOrderTest
       - quint test {{.LOCK_ORDER_SPEC}} --main=lockOrderUnsorted
+      - quint test {{.LOCK_ORDER_SPEC}} --main=lockOrderSkipMissing
       - quint test {{.EXPIRY_CLOCK_SPEC}} --main=expiryClockTest
       - quint test {{.EXPIRY_CLOCK_SPEC}} --main=expiryClockAtStart
 
@@ -75,8 +76,10 @@ tasks:
       - quint run {{.OPERATIONS_SPEC}} --main={{.OPERATIONS_SHARED_COUNTER}} --max-steps=30 --observation=duplicateId
       - quint run {{.OPERATIONS_SPEC}} --main={{.OPERATIONS_GLOBAL_LOCK}} --max-steps=30
       - quint run {{.LOCK_ORDER_SPEC}} --main=lockOrderTest --max-steps=20
-      - quint run {{.LOCK_ORDER_SPEC}} --main=lockOrderTest --max-steps=20 --observation=bothLocking
+      - for: [bothLocking, someoneWaiting]
+        cmd: quint run {{.LOCK_ORDER_SPEC}} --main=lockOrderTest --max-steps=20 --observation={{.ITEM}}
       - quint run {{.LOCK_ORDER_SPEC}} --main=lockOrderUnsorted --max-steps=20 --observation=deadlock
+      - quint run {{.LOCK_ORDER_SPEC}} --main=lockOrderSkipMissing --max-steps=20 --observation=deadlock
       - quint run {{.EXPIRY_CLOCK_SPEC}} --main=expiryClockTest --max-steps=20
       - quint run {{.EXPIRY_CLOCK_SPEC}} --main=expiryClockTest --max-steps=20 --observation=bobGotExpiredStock
       - quint run {{.EXPIRY_CLOCK_SPEC}} --main=expiryClockTest --max-steps=20 --observation=aliceConfirmedInTime
@@ -106,6 +109,8 @@ tasks:
         vars: { ARGS: '{{.LOCK_ORDER_SPEC}} --main=lockOrderTest {{.APALACHE}} --max-steps=20' }
       - task: quint:verify:observe
         vars: { ARGS: '{{.LOCK_ORDER_SPEC}} --main=lockOrderUnsorted {{.APALACHE}} --max-steps=20' }
+      - task: quint:verify:observe
+        vars: { ARGS: '{{.LOCK_ORDER_SPEC}} --main=lockOrderSkipMissing {{.APALACHE}} --max-steps=20' }
       - task: quint:verify:observe
         vars: { ARGS: '{{.EXPIRY_CLOCK_SPEC}} --main=expiryClockTest {{.APALACHE}} --max-steps=20' }
       - task: quint:verify:observe
