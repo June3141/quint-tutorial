@@ -16,6 +16,7 @@ vars:
   LOCK_ORDER_SPEC: spec/lock_order_test.qnt
   EXPIRY_CLOCK_SPEC: spec/expiry_clock_test.qnt
   ADMIN_REMOVAL_SPEC: spec/admin_removal_test.qnt
+  READER_CLOCK_SPEC: spec/reader_clock_test.qnt
   INDUCTIVE_SPEC: spec/inventory_inductive.qnt
   OPERATIONS_STEPS: 6
   # 行のない商品を挟んでデッドロックする手順が 7 手。10 手だと lockOrderTest だけで 10 分を超える
@@ -37,6 +38,7 @@ tasks:
       - quint typecheck {{.LOCK_ORDER_SPEC}}
       - quint typecheck {{.EXPIRY_CLOCK_SPEC}}
       - quint typecheck {{.ADMIN_REMOVAL_SPEC}}
+      - quint typecheck {{.READER_CLOCK_SPEC}}
       - quint typecheck {{.INDUCTIVE_SPEC}}
 
   quint:test:
@@ -53,6 +55,8 @@ tasks:
       - quint test {{.EXPIRY_CLOCK_SPEC}} --main=expiryClockAtStart
       - for: [adminRemovalTest, adminRemovalUnguarded, adminRemovalUnlockedCount]
         cmd: quint test {{.ADMIN_REMOVAL_SPEC}} --main={{.ITEM}}
+      - quint test {{.READER_CLOCK_SPEC}} --main=readerClockTest
+      - quint test {{.READER_CLOCK_SPEC}} --main=readerClockAfterSnapshot
 
   quint:run:
     desc: ランダムな操作列で invariant が破れないか探索する
@@ -94,6 +98,9 @@ tasks:
       - quint run {{.ADMIN_REMOVAL_SPEC}} --main=adminRemovalTest --max-steps=20 --observation=bothDeleting
       - for: [adminRemovalUnguarded, adminRemovalUnlockedCount]
         cmd: quint run {{.ADMIN_REMOVAL_SPEC}} --main={{.ITEM}} --max-steps=20 --observation=noAdminLeft
+      - quint run {{.READER_CLOCK_SPEC}} --main=readerClockTest --max-steps=20
+      - quint run {{.READER_CLOCK_SPEC}} --main=readerClockTest --max-steps=20 --observation=answeredExpired
+      - quint run {{.READER_CLOCK_SPEC}} --main=readerClockAfterSnapshot --max-steps=20 --observation=phantom
 
   # Apalache で網羅的に検査する。数分かかるので task ci には入れず、リリース前の CI で流す。
   # 在庫の spec は手数を区切ると 6 手で約 2 分半、8 手で 3 時間以上かかるので、帰納法で確かめる。
@@ -131,6 +138,10 @@ tasks:
         vars: { ARGS: '{{.ADMIN_REMOVAL_SPEC}} --main=adminRemovalUnguarded {{.APALACHE}} --max-steps=10' }
       - task: quint:verify:observe
         vars: { ARGS: '{{.ADMIN_REMOVAL_SPEC}} --main=adminRemovalUnlockedCount {{.APALACHE}} --max-steps=10' }
+      - task: quint:verify:observe
+        vars: { ARGS: '{{.READER_CLOCK_SPEC}} --main=readerClockTest {{.APALACHE}} --max-steps=10' }
+      - task: quint:verify:observe
+        vars: { ARGS: '{{.READER_CLOCK_SPEC}} --main=readerClockAfterSnapshot {{.APALACHE}} --max-steps=10' }
 
   # quint verify --search-observations は、observation に届かなくても成功で終わる。
   # 届かないと、正しい版の invariant は何も検査しておらず、誤りを入れた版は誤りを示せていないので、失敗にする
