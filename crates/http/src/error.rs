@@ -8,6 +8,7 @@ use serde_json::json;
 use stock_reservation_domain::inventory::InventoryError;
 use stock_reservation_domain::user::UserError;
 use stock_reservation_services::ServiceError;
+use stock_reservation_services::ports::RepositoryError;
 
 /// ハンドラが返す失敗。状態コードと本文の形はここだけで決める
 #[derive(Debug)]
@@ -68,6 +69,11 @@ impl IntoResponse for ApiError {
                 Json(json!({ "error": error.to_string() })),
             )
                 .into_response(),
+            ServiceError::Repository(RepositoryError::Busy) => coded_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Busy",
+                RepositoryError::Busy.to_string(),
+            ),
             // 接続先や SQL が漏れないよう、詳細はログにだけ出す
             ServiceError::Repository(source) => {
                 tracing::error!(error = %source, "repository error");
