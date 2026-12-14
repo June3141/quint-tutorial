@@ -1,0 +1,284 @@
+use axum::http::StatusCode;
+use serde_json::json;
+use sqlx::PgPool;
+use stock_reservation_api::domain::user::TOKEN_TTL;
+
+use crate::client::{ADMIN, ALICE, BOB, app, reserve_as, restock, send, send_as};
+
+#[sqlx::test]
+async fn admin_registers_user_with_issued_token(pool: PgPool) {
+    let app = app(pool).await;
+
+    let (status, body) = send(&app, "POST", "/users", Some(json!({ "id": "carol" }))).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let token = body["token"].as_str().expect("token is a string");
+    assert!(
+        token.len() >= 32,
+        "token is too short to be unguessable: {token}"
+    );
+
+    let (status, body) = send_as(
+        &app,
+        Some(token),
+        "POST",
+        "/reservations",
+        Some(json!({ "product": "apple", "quantity": 1 })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "registered user is authenticated: {body}"
+    );
+
+    // admin を指定しなければ一般利用者になる
+    let (status, _) = send_as(
+        &app,
+        Some(token),
+        "POST",
+        "/products/apple/restock",
+        Some(json!({ "quantity": 1 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[sqlx::test]
+async fn registered_admin_can_restock(pool: PgPool) {
+    let app = app(pool).await;
+
+    let (_, body) = send(
+        &app,
+        "POST",
+        "/users",
+        Some(json!({ "id": "dave", "admin": true })),
+    )
+    .await;
+    let token = body["token"].as_str().expect("token is a string");
+
+    let (status, body) = send_as(
+        &app,
+        Some(token),
+        "POST",
+        "/products/apple/restock",
+        Some(json!({ "quantity": 1 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+}
+
+#[sqlx::test]
+async fn issued_tokens_differ(pool: PgPool) {
+    let app = app(pool).await;
+
+    let (_, carol) = send(&app, "POST", "/users", Some(json!({ "id": "carol" }))).await;
+    let (_, dave) = send(&app, "POST", "/users", Some(json!({ "id": "dave" }))).await;
+    assert_ne!(carol["token"], dave["token"]);
+}
+
+#[sqlx::test]
+async fn only_admin_can_register_user(pool: PgPool) {
+    let app = app(pool).await;
+
+    let (status, _) = send_as(
+        &app,
+        Some(ALICE),
+        "POST",
+        "/users",
+        Some(json!({ "id": "mallory", "admin": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+// 既存の利用者を上書きすると、その人のトークンが別人の手に渡る
+#[sqlx::test]
+async fn registering_existing_user_is_conflict_and_keeps_token(pool: PgPool) {
+    let app = app(pool).await;
+
+    let (status, body) = send(&app, "POST", "/users", Some(json!({ "id": "alice" }))).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "UserExists");
+
+    let (status, _) = send_as(&app, Some(ALICE), "GET", "/products/apple", None).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[sqlx::test]
+async fn empty_user_id_is_bad_request(pool: PgPool) {
+    let app = app(pool).await;
+
+    let (status, body) = send(&app, "POST", "/users", Some(json!({ "id": "" }))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "InvalidUserId");
+}
+
+#[sqlx::test]
+async fn reissued_token_replaces_old_one(pool: PgPool) {
+    let app = app(pool).await;
+
+    let (status, body) = send_as(&app, Some(ALICE), "POST", "/users/alice/token", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let token = body["token"].as_str().expect("token is a string");
+    assert_ne!(token, ALICE);
+
+    let (status, _) = send_as(&app, Some(token), "GET", "/products/apple", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = send_as(&app, Some(ALICE), "GET", "/products/apple", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "old token still works");
+}
+
+// トークンを失くした本人は自分では再発行できないので、管理者が代わりに発行する
+#[sqlx::test]
+async fn admin_reissues_token_for_other_user(pool: PgPool) {
+    let app = app(pool).await;
+
+    let (status, body) = send(&app, "POST", "/users/alice/token", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let token = body["token"].as_str().expect("token is a string");
+
+    let (status, _) = send_as(&app, Some(token), "GET", "/products/apple", None).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[sqlx::test]
+async fn member_cannot_reissue_other_users_token(pool: PgPool) {
+    let app = app(pool).await;
+
+    let (status, _) = send_as(&app, Some(BOB), "POST", "/users/alice/token", None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = send_as(&app, Some(ALICE), "GET", "/products/apple", None).await;
+    assert_eq!(status, StatusCode::OK, "alice's token was replaced");
+}
+
+#[sqlx::test]
+async fn reissuing_unknown_user_is_not_found(pool: PgPool) {
+    let app = app(pool).await;
+
+    let (status, body) = send(&app, "POST", "/users/nobody/token", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body["code"], "UserNotFound");
+}
+
+#[sqlx::test]
+async fn deleted_user_cannot_authenticate(pool: PgPool) {
+    let app = app(pool).await;
+
+    let (status, body) = send(&app, "DELETE", "/users/alice", None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+
+    let (status, _) = send_as(&app, Some(ALICE), "GET", "/products/apple", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, body) = send(&app, "POST", "/users/alice/token", None).await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "deleted user got a token: {body}"
+    );
+    let (status, body) = send(&app, "DELETE", "/users/alice", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+}
+
+// 同じ ID で登録し直せると、新しい人が前の人の取り置きを確定・取り消しできてしまう
+#[sqlx::test]
+async fn deleted_user_id_cannot_be_registered_again(pool: PgPool) {
+    let app = app(pool).await;
+    restock(&app, 1).await;
+    reserve_as(&app, ALICE, 1).await;
+
+    send(&app, "DELETE", "/users/alice", None).await;
+
+    let (status, body) = send(&app, "POST", "/users", Some(json!({ "id": "alice" }))).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "UserExists");
+}
+
+#[sqlx::test]
+async fn only_admin_can_delete_user(pool: PgPool) {
+    let app = app(pool).await;
+
+    let (status, _) = send_as(&app, Some(ALICE), "DELETE", "/users/bob", None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = send_as(&app, Some(BOB), "GET", "/products/apple", None).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+// 自分を消せると、最後の管理者が消えて誰も利用者を登録できなくなる
+#[sqlx::test]
+async fn admin_cannot_delete_self(pool: PgPool) {
+    let app = app(pool).await;
+
+    let (status, body) = send(&app, "DELETE", "/users/admin", None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "CannotDeleteSelf");
+    let (status, _) = send_as(&app, Some(ADMIN), "GET", "/products/apple", None).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+async fn db_now(pool: &PgPool) -> i64 {
+    sqlx::query_scalar("SELECT extract(epoch FROM clock_timestamp())::bigint")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+async fn set_token_expiry(pool: &PgPool, id: &str, seconds_from_now: i64) {
+    sqlx::query(
+        "UPDATE users SET token_expires_at = extract(epoch FROM clock_timestamp())::bigint + $2 WHERE id = $1",
+    )
+    .bind(id)
+    .bind(seconds_from_now)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+#[sqlx::test]
+async fn issued_token_expires_after_ttl(pool: PgPool) {
+    let app = app(pool.clone()).await;
+
+    let before = db_now(&pool).await;
+    let (status, body) = send(&app, "POST", "/users", Some(json!({ "id": "carol" }))).await;
+    let after = db_now(&pool).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let expires_at = body["expires_at"].as_i64().expect("expires_at is a number");
+    let ttl = TOKEN_TTL as i64;
+    assert!(
+        (before + ttl..=after + ttl).contains(&expires_at),
+        "expires_at {expires_at} is not {ttl} seconds after issue"
+    );
+}
+
+#[sqlx::test]
+async fn expired_token_is_unauthorized(pool: PgPool) {
+    let app = app(pool.clone()).await;
+    set_token_expiry(&pool, "alice", -1).await;
+
+    let (status, _) = send_as(&app, Some(ALICE), "GET", "/products/apple", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+// 期限の判定を狭めると、まだ使えるトークンを拒んでしまう
+#[sqlx::test]
+async fn token_works_until_expiry(pool: PgPool) {
+    let app = app(pool.clone()).await;
+    set_token_expiry(&pool, "alice", 5).await;
+
+    let (status, _) = send_as(&app, Some(ALICE), "GET", "/products/apple", None).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+// 期限が切れた本人は自分では再発行できないので、管理者が発行し直す
+#[sqlx::test]
+async fn reissue_renews_expired_token(pool: PgPool) {
+    let app = app(pool.clone()).await;
+    set_token_expiry(&pool, "alice", -1).await;
+
+    let (status, body) = send(&app, "POST", "/users/alice/token", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["expires_at"].as_i64().expect("expires_at is a number") > db_now(&pool).await);
+    let token = body["token"].as_str().expect("token is a string");
+
+    let (status, _) = send_as(&app, Some(token), "GET", "/products/apple", None).await;
+    assert_eq!(status, StatusCode::OK);
+}

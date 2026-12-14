@@ -1,0 +1,60 @@
+name: Verify
+
+# Apalache での網羅的な検査は数分かかるので、毎回の CI ではなくリリース前 (main への PR) と手動で流す
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      QUINT_VERSION: 0.35.0
+      # quint の版を変えたら、quint の dist/src/apalache.js の DEFAULT_APALACHE_VERSION_TAG に合わせて、
+      # 下の版とハッシュも更新する。ハッシュの再計算:
+      #   curl -sLo /tmp/a.tgz https://github.com/apalache-mc/apalache/releases/download/v<VERSION>/apalache.tgz && shasum -a 256 /tmp/a.tgz
+      APALACHE_VERSION: 0.62.4
+      APALACHE_SHA256: 8ac8488422c30d552735bae11b92a2d014d8e02e8608702acc08f9a2d8a9abb2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      # Apalache は JVM で動く
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install Quint
+        run: npm install -g "@informalsystems/quint@${QUINT_VERSION}"
+
+      # quint は初回実行時に Apalache を検証なしで取得するので、先に置いておく
+      - name: Install Apalache
+        run: |
+          set -euo pipefail
+          url="https://github.com/apalache-mc/apalache/releases/download/v${APALACHE_VERSION}/apalache.tgz"
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          curl -sSLo "$tmp/apalache.tgz" "$url"
+          echo "${APALACHE_SHA256}  $tmp/apalache.tgz" | sha256sum -c -
+          dir="$HOME/.quint/apalache-dist-${APALACHE_VERSION}"
+          mkdir -p "$dir"
+          tar -xzf "$tmp/apalache.tgz" -C "$dir"
+
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
+        with:
+          version: 3.55.0
+          checksum: 82ed42072d958476ee5da1619366bcc6bff06cc567eb1403e83be3b03a21dd03
+
+      - run: task quint:verify

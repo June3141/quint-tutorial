@@ -1,0 +1,4 @@
+# CI の clippy -D warnings が、Rust の版上げで増えた lint によって急に落ちないよう版を固定する
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]

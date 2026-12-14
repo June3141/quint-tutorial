@@ -1,0 +1,182 @@
+version: '3'
+
+# .env から DATABASE_URL などを読む。.env がなくても動くので、CI のように環境変数で渡してもよい
+dotenv: ['.env']
+
+vars:
+  # invariant・探索用の step・テストは *_test.qnt の検査用モジュールにある。
+  # 検査用ファイルが本体を import するので、型検査も検査用ファイルを渡せば本体まで見る
+  SPEC: spec/inventory_test.qnt
+  MAIN: inventoryTest
+  OPERATIONS_SPEC: spec/concurrent_operations_test.qnt
+  OPERATIONS_MAIN: concurrentOperationsTest
+  OPERATIONS_NO_LOCK: concurrentOperationsNoLock
+  OPERATIONS_SHARED_COUNTER: concurrentOperationsSharedCounter
+  OPERATIONS_GLOBAL_LOCK: concurrentOperationsGlobalLock
+  LOCK_ORDER_SPEC: spec/lock_order_test.qnt
+  EXPIRY_CLOCK_SPEC: spec/expiry_clock_test.qnt
+  INDUCTIVE_SPEC: spec/inventory_inductive.qnt
+  OPERATIONS_STEPS: 6
+
+tasks:
+  quint:
+    desc: Quint spec を型チェック・テスト・ランダム探索で一括検査する
+    cmds:
+      - task: quint:typecheck
+      - task: quint:test
+      - task: quint:run
+
+  quint:typecheck:
+    desc: Quint spec を型チェックする
+    cmds:
+      - quint typecheck {{.SPEC}}
+      - quint typecheck {{.OPERATIONS_SPEC}}
+      - quint typecheck {{.LOCK_ORDER_SPEC}}
+      - quint typecheck {{.EXPIRY_CLOCK_SPEC}}
+      - quint typecheck {{.INDUCTIVE_SPEC}}
+
+  quint:test:
+    desc: 名前が Test で終わる run を実行する
+    cmds:
+      - quint test {{.SPEC}} --main={{.MAIN}}
+      - quint test {{.OPERATIONS_SPEC}} --main={{.OPERATIONS_MAIN}}
+      - quint test {{.OPERATIONS_SPEC}} --main={{.OPERATIONS_NO_LOCK}}
+      - quint test {{.OPERATIONS_SPEC}} --main={{.OPERATIONS_SHARED_COUNTER}}
+      - quint test {{.LOCK_ORDER_SPEC}} --main=lockOrderTest
+      - quint test {{.LOCK_ORDER_SPEC}} --main=lockOrderUnsorted
+      - quint test {{.EXPIRY_CLOCK_SPEC}} --main=expiryClockTest
+      - quint test {{.EXPIRY_CLOCK_SPEC}} --main=expiryClockAtStart
+
+  quint:run:
+    desc: ランダムな操作列で invariant が破れないか探索する
+    cmds:
+      - quint run {{.SPEC}} --main={{.MAIN}}
+      - for:
+          - reachedStockLimit
+          - someoneConfirmed
+          - someoneCancelled
+          - twoProductsReserved
+          - rejectedAsInvalidQuantity
+          - rejectedAsNotFound
+          - rejectedAsNotReserved
+          - rejectedAsAvailableShortage
+          - rejectedAsStockLimitExceeded
+          - rejectedAsExpired
+          - someoneExpired
+        cmd: quint run {{.SPEC}} --main={{.MAIN}} --observation={{.ITEM}}
+      # 入荷はいつでも始められて実行が終わらないので、探索の長さを固定する。
+      # 宣言した invariant は --invariant なしでも検査される
+      - quint run {{.OPERATIONS_SPEC}} --main={{.OPERATIONS_MAIN}} --max-steps=30
+      # observation は届かないと失敗する。--observation を付けると届いた時点で探索が止まるので、invariant の検査とは別に回す
+      - for: [someoneConfirmed, parallel]
+        cmd: quint run {{.OPERATIONS_SPEC}} --main={{.OPERATIONS_MAIN}} --max-steps=30 --observation={{.ITEM}}
+      - for: [lostUpdate, oversold, doubleShipped]
+        cmd: quint run {{.OPERATIONS_SPEC}} --main={{.OPERATIONS_NO_LOCK}} --max-steps=30 --observation={{.ITEM}}
+      - quint run {{.OPERATIONS_SPEC}} --main={{.OPERATIONS_SHARED_COUNTER}} --max-steps=30 --observation=duplicateId
+      - quint run {{.OPERATIONS_SPEC}} --main={{.OPERATIONS_GLOBAL_LOCK}} --max-steps=30
+      - quint run {{.LOCK_ORDER_SPEC}} --main=lockOrderTest --max-steps=20
+      - quint run {{.LOCK_ORDER_SPEC}} --main=lockOrderTest --max-steps=20 --observation=bothLocking
+      - quint run {{.LOCK_ORDER_SPEC}} --main=lockOrderUnsorted --max-steps=20 --observation=deadlock
+      - quint run {{.EXPIRY_CLOCK_SPEC}} --main=expiryClockTest --max-steps=20
+      - quint run {{.EXPIRY_CLOCK_SPEC}} --main=expiryClockTest --max-steps=20 --observation=bobGotExpiredStock
+      - quint run {{.EXPIRY_CLOCK_SPEC}} --main=expiryClockTest --max-steps=20 --observation=aliceConfirmedInTime
+      - quint run {{.EXPIRY_CLOCK_SPEC}} --main=expiryClockAtStart --max-steps=20 --observation=doubleUsed
+
+  # Apalache で網羅的に検査する。数分かかるので task ci には入れず、リリース前の CI で流す。
+  # 在庫の spec は手数を区切ると 6 手で約 2 分半、8 手で 3 時間以上かかるので、帰納法で確かめる。
+  # spec/apalache.json は、処理を終えて次の手がない状態を違反と見なさないための設定。
+  # 期限とロックの順番の spec は全員が終えると止まる。デッドロックは spec 自身の observation で調べる
+  quint:verify:
+    desc: Quint spec を Apalache で網羅的に検査する。数分かかる
+    vars:
+      APALACHE: --apalache-config=spec/apalache.json
+    cmds:
+      # 在庫: 初期状態で IndInv が成り立ち、IndInv が成り立つ任意の状態から 1 手進めても成り立つ
+      - quint verify {{.INDUCTIVE_SPEC}} --main=inventoryInductive {{.APALACHE}} --max-steps=0 --invariant=IndInv
+      - quint verify {{.INDUCTIVE_SPEC}} --main=inventoryInductive {{.APALACHE}} --init=AnyIndInvState --max-steps=1 --invariant=IndInv
+      # 正しい版は invariant が破れず observation に届く。誤りを入れた版は、誤りの observation に届く
+      - task: quint:verify:observe
+        vars: { ARGS: '{{.OPERATIONS_SPEC}} --main={{.OPERATIONS_MAIN}} {{.APALACHE}} --max-steps={{.OPERATIONS_STEPS}}' }
+      - quint verify {{.OPERATIONS_SPEC}} --main={{.OPERATIONS_GLOBAL_LOCK}} {{.APALACHE}} --max-steps={{.OPERATIONS_STEPS}}
+      - task: quint:verify:observe
+        vars: { ARGS: '{{.OPERATIONS_SPEC}} --main={{.OPERATIONS_NO_LOCK}} {{.APALACHE}} --max-steps={{.OPERATIONS_STEPS}}' }
+      - task: quint:verify:observe
+        vars: { ARGS: '{{.OPERATIONS_SPEC}} --main={{.OPERATIONS_SHARED_COUNTER}} {{.APALACHE}} --max-steps={{.OPERATIONS_STEPS}}' }
+      - task: quint:verify:observe
+        vars: { ARGS: '{{.LOCK_ORDER_SPEC}} --main=lockOrderTest {{.APALACHE}} --max-steps=20' }
+      - task: quint:verify:observe
+        vars: { ARGS: '{{.LOCK_ORDER_SPEC}} --main=lockOrderUnsorted {{.APALACHE}} --max-steps=20' }
+      - task: quint:verify:observe
+        vars: { ARGS: '{{.EXPIRY_CLOCK_SPEC}} --main=expiryClockTest {{.APALACHE}} --max-steps=20' }
+      - task: quint:verify:observe
+        vars: { ARGS: '{{.EXPIRY_CLOCK_SPEC}} --main=expiryClockAtStart {{.APALACHE}} --max-steps=20' }
+
+  # quint verify --search-observations は、observation に届かなくても成功で終わる。
+  # 届かないと、正しい版の invariant は何も検査しておらず、誤りを入れた版は誤りを示せていないので、失敗にする
+  quint:verify:observe:
+    internal: true
+    cmds:
+      - |
+        set -euo pipefail
+        out=$(quint verify {{.ARGS}} --search-observations 2>&1) || { printf '%s\n' "$out"; exit 1; }
+        printf '%s\n' "$out"
+        if printf '%s\n' "$out" | grep -q 'was not observed'; then
+          echo "observation に届かなかった" >&2
+          exit 1
+        fi
+
+  admin:create:
+    desc: 最初の管理者を作り、トークンを表示する。task admin:create -- <id> のように ID を渡す
+    cmds:
+      - cargo run -q -- create-admin {{.CLI_ARGS}}
+
+  app:up:
+    desc: アプリをコンテナでビルドし、PostgreSQL と一緒に起動する。localhost の APP_PORT (既定 3000) で受け付ける
+    cmds:
+      - docker compose --profile app up -d --build --wait
+
+  app:down:
+    desc: アプリと PostgreSQL のコンテナを止める
+    cmds:
+      - docker compose --profile app down
+
+  db:up:
+    desc: PostgreSQL を起動し、接続を受け付けるまで待つ
+    cmds:
+      - docker compose up -d --wait
+
+  run:
+    desc: .env を読んで API サーバーを起動する。待ち受け先は BIND_ADDR (既定 0.0.0.0:3000)
+    cmds:
+      - cargo run
+
+  fmt:
+    desc: Rust のコードを整形する
+    cmds:
+      - cargo fmt --all
+
+  test:
+    desc: 全クレートの Rust のテストを実行する (MBT は quint コマンド、API テストは DATABASE_URL の PostgreSQL が必要)
+    cmds:
+      - cargo test --workspace
+
+  sqlx:prepare:
+    desc: SQL を変えたら実行する。DB にマイグレーションを当て、DB なしでもビルドできるようクエリの型情報を .sqlx に書く
+    cmds:
+      - cargo sqlx migrate run
+      - cargo sqlx prepare --workspace
+
+  sqlx:check:
+    desc: .sqlx が今の SQL とスキーマに合っているか確かめる
+    cmds:
+      - cargo sqlx migrate run
+      - cargo sqlx prepare --workspace --check
+
+  ci:
+    desc: 整形チェック・lint・Quint の検査・Rust のテストをまとめて実行する
+    cmds:
+      - cargo fmt --all --check
+      - task: sqlx:check
+      - cargo clippy --workspace --all-targets -- -D warnings
+      - task: quint
+      - task: test

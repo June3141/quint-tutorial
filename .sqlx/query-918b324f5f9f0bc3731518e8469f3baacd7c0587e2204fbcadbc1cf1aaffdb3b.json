@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO products (id, stock)\nVALUES ($1, 0)\nON CONFLICT (id) DO NOTHING\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "918b324f5f9f0bc3731518e8469f3baacd7c0587e2204fbcadbc1cf1aaffdb3b"
+}

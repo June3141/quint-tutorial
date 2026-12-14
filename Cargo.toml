@@ -1,0 +1,53 @@
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+# 層ごとのクレートが同じ版を使うよう、版はここだけに書く
+[workspace.dependencies]
+stock-reservation-domain = { path = "crates/domain" }
+stock-reservation-services = { path = "crates/services" }
+stock-reservation-infrastructure = { path = "crates/infrastructure" }
+stock-reservation-http = { path = "crates/http" }
+axum = { version = "0.8.9", features = ["macros"] }
+anyhow = "1.0.105"
+http-body-util = "0.1.5"
+quint-connect = "0.1.2"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.157"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate"] }
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "signal"] }
+tower = { version = "0.5.3", features = ["util"] }
+tower-http = { version = "0.7.1", features = ["trace"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+
+# 層を組み立てて起動するサーバー。API テストもここに置く
+[package]
+name = "stock-reservation-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+stock-reservation-domain.workspace = true
+stock-reservation-services.workspace = true
+stock-reservation-infrastructure.workspace = true
+stock-reservation-http.workspace = true
+axum.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+http-body-util.workspace = true
+serde_json.workspace = true
+tower.workspace = true
