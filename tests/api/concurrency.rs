@@ -387,3 +387,33 @@ async fn product_read_sees_stock_and_reservations_at_same_point(pool: PgPool) {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body, json!({ "stock": 3, "available": 2 }));
 }
+
+// ロックを持ったまま止まった取引があっても、待ち続けない。待ち続けると接続を持ったままになり、
+// 接続が尽きると無関係な商品の照会や認証まで止まる。待ちきれなければ、やり直してよいことを 503 で伝える
+#[sqlx::test]
+async fn waiting_too_long_for_product_lock_is_service_unavailable(pool: PgPool) {
+    let app = app(pool.clone()).await;
+    restock(&app, 5).await;
+
+    let mut holder = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM products WHERE id = 'apple' FOR NO KEY UPDATE")
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+
+    let response = tokio::time::timeout(
+        Duration::from_secs(10),
+        send(
+            &app,
+            "POST",
+            "/reservations",
+            Some(json!({ "product": "apple", "quantity": 1 })),
+        ),
+    )
+    .await;
+    holder.rollback().await.unwrap();
+
+    let (status, body) = response.expect("the request kept waiting for the lock");
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(body["code"], "Busy", "{body}");
+}
