@@ -33,6 +33,7 @@ PostgreSQL の実装をつなぐのは、サーバーの `src/lib.rs` の `app` 
 
 - Rust。版は `rust-toolchain.toml` で固定していて、`rustup toolchain install` で入る
 - [Quint](https://quint.sh/docs/getting-started) 0.35
+- Java 17 以上。`task quint:verify` が使う Apalache が JVM で動く
 - [Task](https://taskfile.dev/)
 - Docker (Compose v2)。API サーバーと API テストが PostgreSQL を使う
 - [sqlx-cli](https://crates.io/crates/sqlx-cli) 0.9。SQL を変えたときに使う。`cargo install sqlx-cli@0.9.1 --locked --no-default-features --features postgres,rustls` で入る
@@ -44,6 +45,7 @@ cp .env.sample .env  # DB の接続情報とポートを設定。POSTGRES_PASSWO
 task db:up    # PostgreSQL を起動
 task ci       # 整形チェック・lint・Quint の検査・Rust のテストをまとめて実行
 task quint    # Quint の仕様だけを検査
+task quint:verify  # Quint の仕様を Apalache で網羅的に検査。数分かかるので task ci には含めず、main への PR で CI が流す
 task test     # Rust のテストを実行 (MBT は内部で quint を呼ぶ)
 task run      # .env を読んで API サーバーを起動。待ち受け先は BIND_ADDR (既定 0.0.0.0:3000)、ログは RUST_LOG で絞れる
 task sqlx:prepare  # SQL を変えたら実行し、.sqlx の変更もコミットする
