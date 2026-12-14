@@ -17,6 +17,8 @@ vars:
   EXPIRY_CLOCK_SPEC: spec/expiry_clock_test.qnt
   INDUCTIVE_SPEC: spec/inventory_inductive.qnt
   OPERATIONS_STEPS: 6
+  # 行のない商品を挟んでデッドロックする手順が 7 手。10 手だと lockOrderTest だけで 10 分を超える
+  LOCK_ORDER_STEPS: 8
 
 tasks:
   quint:
@@ -106,11 +108,11 @@ tasks:
       - task: quint:verify:observe
         vars: { ARGS: '{{.OPERATIONS_SPEC}} --main={{.OPERATIONS_SHARED_COUNTER}} {{.APALACHE}} --max-steps={{.OPERATIONS_STEPS}}' }
       - task: quint:verify:observe
-        vars: { ARGS: '{{.LOCK_ORDER_SPEC}} --main=lockOrderTest {{.APALACHE}} --max-steps=20' }
+        vars: { ARGS: '{{.LOCK_ORDER_SPEC}} --main=lockOrderTest {{.APALACHE}} --max-steps={{.LOCK_ORDER_STEPS}}' }
       - task: quint:verify:observe
-        vars: { ARGS: '{{.LOCK_ORDER_SPEC}} --main=lockOrderUnsorted {{.APALACHE}} --max-steps=20' }
+        vars: { ARGS: '{{.LOCK_ORDER_SPEC}} --main=lockOrderUnsorted {{.APALACHE}} --max-steps={{.LOCK_ORDER_STEPS}}' }
       - task: quint:verify:observe
-        vars: { ARGS: '{{.LOCK_ORDER_SPEC}} --main=lockOrderSkipMissing {{.APALACHE}} --max-steps=20' }
+        vars: { ARGS: '{{.LOCK_ORDER_SPEC}} --main=lockOrderSkipMissing {{.APALACHE}} --max-steps={{.LOCK_ORDER_STEPS}}' }
       - task: quint:verify:observe
         vars: { ARGS: '{{.EXPIRY_CLOCK_SPEC}} --main=expiryClockTest {{.APALACHE}} --max-steps=20' }
       - task: quint:verify:observe
