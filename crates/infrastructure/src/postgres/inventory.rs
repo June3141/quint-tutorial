@@ -12,6 +12,10 @@ use stock_reservation_services::ports::{
 // u64 と BIGINT の変換は `as` で済ませる。ドメインが在庫を i64::MAX 以下に抑え、
 // 変換で負の値になっても CHECK 制約が書き込みを拒むので、壊れた値は保存されない。
 
+/// 商品の行のロックを待つ上限。ロックを持ったまま止まった取引があると、待つ側は接続を持ったまま待ち続け、
+/// 接続が尽きると無関係な商品の照会や認証まで止まる。同じ商品への操作は数ミリ秒で終わるので、普段は届かない
+const LOCK_TIMEOUT: &str = "5s";
+
 #[derive(Clone)]
 pub struct PgInventoryUnitOfWork {
     pool: PgPool,
@@ -27,7 +31,11 @@ impl InventoryUnitOfWork for PgInventoryUnitOfWork {
     type Tx = PgInventoryTx;
 
     async fn begin(&self) -> Result<PgInventoryTx, RepositoryError> {
-        let tx = self.pool.begin().await.map_err(unavailable)?;
+        let mut tx = self.pool.begin().await.map_err(unavailable)?;
+        sqlx::query_file_scalar!("sql/set_lock_timeout.sql", LOCK_TIMEOUT)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(unavailable)?;
         Ok(PgInventoryTx { tx })
     }
 }

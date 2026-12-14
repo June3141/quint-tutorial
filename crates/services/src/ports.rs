@@ -13,6 +13,9 @@ use stock_reservation_domain::user::{Role, User, UserId};
 pub enum RepositoryError {
     #[error("already exists")]
     Conflict,
+    /// ロックを待ちきれなかった。保存先は動いているので、やり直せば通りうる
+    #[error("timed out waiting for a lock")]
+    Busy,
     #[error(transparent)]
     Unavailable(Box<dyn Error + Send + Sync>),
 }
