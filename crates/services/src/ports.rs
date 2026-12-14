@@ -43,11 +43,12 @@ pub trait InventoryTx: Send {
         target: Option<u64>,
     ) -> impl Future<Output = Result<LockedInventory, RepositoryError>> + Send;
 
-    /// 商品の行のロックだけを取り、何も読まない。ロックを取る順番だけを決めたいときに使う
+    /// 商品の行のロックだけを取り、何も読まない。ロックを取る順番だけを決めたいときに使う。
+    /// 行がない (一度も入荷していない) 商品はロックできず、`false` を返す
     fn acquire(
         &mut self,
         product: &str,
-    ) -> impl Future<Output = Result<(), RepositoryError>> + Send;
+    ) -> impl Future<Output = Result<bool, RepositoryError>> + Send;
 
     /// 取り置き用の `lock`。次の取り置き ID も割り当てる。拒否されても ID は戻らない
     fn lock_for_reserve(

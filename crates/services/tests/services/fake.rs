@@ -84,8 +84,8 @@ impl InventoryTx for FakeTx {
         Ok(self.locked(product, 0))
     }
 
-    async fn acquire(&mut self, _product: &str) -> Result<(), RepositoryError> {
-        Ok(())
+    async fn acquire(&mut self, product: &str) -> Result<bool, RepositoryError> {
+        Ok(self.working.stock.contains_key(product))
     }
 
     async fn lock_for_reserve(
