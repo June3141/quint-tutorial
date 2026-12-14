@@ -161,6 +161,18 @@ pub trait UserRepository: Clone + Send + Sync + 'static {
         ttl: u64,
     ) -> impl Future<Output = Result<Option<IssuedToken>, RepositoryError>> + Send;
 
-    /// 削除済みにする。以後そのトークンでは認証できず、ID は再登録できない。利用者がいないか削除済みなら `false`
-    fn delete(&self, id: &UserId) -> impl Future<Output = Result<bool, RepositoryError>> + Send;
+    /// 削除済みにする。以後そのトークンでは認証できず、ID は再登録できない。
+    /// 最後の管理者は消さない。確かめてから書くまで管理者の削除どうしを直列にし、
+    /// 互いを同時に消して管理者がいなくなることを防ぐ (spec/admin_removal.qnt)
+    fn delete(&self, id: &UserId)
+    -> impl Future<Output = Result<Deletion, RepositoryError>> + Send;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Deletion {
+    Deleted,
+    /// 利用者がいないか、削除済み
+    NotFound,
+    /// 消すと管理者がいなくなる
+    LastAdmin,
 }

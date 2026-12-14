@@ -59,4 +59,6 @@ pub enum UserError {
     NotFound,
     #[error("you cannot delete yourself")]
     CannotDeleteSelf,
+    #[error("the last admin cannot be deleted")]
+    LastAdmin,
 }

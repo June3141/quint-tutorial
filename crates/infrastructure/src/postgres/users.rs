@@ -2,7 +2,7 @@ use sqlx::PgPool;
 
 use super::unavailable;
 use stock_reservation_domain::user::{Role, User, UserId};
-use stock_reservation_services::ports::{IssuedToken, RepositoryError, UserRepository};
+use stock_reservation_services::ports::{Deletion, IssuedToken, RepositoryError, UserRepository};
 
 /// トークンは平文で持たず、SHA-256 だけを保存して照合も DB 側でハッシュして行う
 #[derive(Clone)]
@@ -66,11 +66,24 @@ impl UserRepository for PgUserRepository {
         }))
     }
 
-    async fn delete(&self, id: &UserId) -> Result<bool, RepositoryError> {
-        let result = sqlx::query_file!("sql/delete_user.sql", id.as_str())
-            .execute(&self.pool)
+    async fn delete(&self, id: &UserId) -> Result<Deletion, RepositoryError> {
+        let mut tx = self.pool.begin().await.map_err(unavailable)?;
+        let admins = sqlx::query_file_scalar!("sql/lock_admins.sql")
+            .fetch_all(&mut *tx)
             .await
             .map_err(unavailable)?;
-        Ok(result.rows_affected() == 1)
+        if admins == [id.as_str()] {
+            return Ok(Deletion::LastAdmin);
+        }
+        let result = sqlx::query_file!("sql/delete_user.sql", id.as_str())
+            .execute(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+        tx.commit().await.map_err(unavailable)?;
+        Ok(if result.rows_affected() == 1 {
+            Deletion::Deleted
+        } else {
+            Deletion::NotFound
+        })
     }
 }
