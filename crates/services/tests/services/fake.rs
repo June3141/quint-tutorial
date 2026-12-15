@@ -33,14 +33,16 @@ impl FakeInventory {
         self.store.lock().unwrap().reservations.len()
     }
 
-    /// コミット済みの在庫、取り置き、次の ID。MBT で spec の状態と比べる
-    pub fn committed(&self) -> (BTreeMap<String, u64>, BTreeMap<u64, Reservation>, u64) {
+    /// コミット済みの在庫と取り置き。MBT で spec の状態と比べる
+    pub fn committed(&self) -> (BTreeMap<String, u64>, BTreeMap<u64, Reservation>) {
         let store = self.store.lock().unwrap();
-        (
-            store.stock.clone(),
-            store.reservations.clone(),
-            store.next_id,
-        )
+        (store.stock.clone(), store.reservations.clone())
+    }
+
+    /// 何もない状態と時刻 0 に戻す。MBT が操作列ごとに使う
+    pub fn reset(&self) {
+        *self.store.lock().unwrap() = Store::default();
+        self.now.store(0, Ordering::SeqCst);
     }
 }
 
