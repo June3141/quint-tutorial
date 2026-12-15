@@ -32,6 +32,16 @@ impl FakeInventory {
     pub fn reservation_count(&self) -> usize {
         self.store.lock().unwrap().reservations.len()
     }
+
+    /// コミット済みの在庫、取り置き、次の ID。MBT で spec の状態と比べる
+    pub fn committed(&self) -> (BTreeMap<String, u64>, BTreeMap<u64, Reservation>, u64) {
+        let store = self.store.lock().unwrap();
+        (
+            store.stock.clone(),
+            store.reservations.clone(),
+            store.next_id,
+        )
+    }
 }
 
 impl InventoryUnitOfWork for FakeInventory {
