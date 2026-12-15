@@ -18,6 +18,7 @@ vars:
   ADMIN_REMOVAL_SPEC: spec/admin_removal_test.qnt
   READER_CLOCK_SPEC: spec/reader_clock_test.qnt
   BATCH_SPEC: spec/batch_reservation_test.qnt
+  BATCH_INDUCTIVE_SPEC: spec/batch_reservation_inductive.qnt
   INDUCTIVE_SPEC: spec/inventory_inductive.qnt
   OPERATIONS_STEPS: 6
   # 行のない商品を挟んでデッドロックする手順が 7 手。10 手だと lockOrderTest だけで 10 分を超える
@@ -42,6 +43,7 @@ tasks:
       - quint typecheck {{.READER_CLOCK_SPEC}}
       - quint typecheck {{.BATCH_SPEC}}
       - quint typecheck {{.INDUCTIVE_SPEC}}
+      - quint typecheck {{.BATCH_INDUCTIVE_SPEC}}
 
   quint:test:
     desc: 名前が Test で終わる run を実行する
@@ -116,9 +118,11 @@ tasks:
     vars:
       APALACHE: --apalache-config=spec/apalache.json
     cmds:
-      # 在庫: 初期状態で IndInv が成り立ち、IndInv が成り立つ任意の状態から 1 手進めても成り立つ
+      # 在庫: 初期状態で IndInv が成り立ち、IndInv が成り立つ任意の状態から 1 手進めても成り立つ。
+      # 1 手は batchStep で進める。batchStep は在庫の step の操作すべてに、まとめての取り置きを足したものなので、
+      # step で別に確かめると同じ確かめを 2 回することになる
       - quint verify {{.INDUCTIVE_SPEC}} --main=inventoryInductive {{.APALACHE}} --max-steps=0 --invariant=IndInv
-      - quint verify {{.INDUCTIVE_SPEC}} --main=inventoryInductive {{.APALACHE}} --init=AnyIndInvState --max-steps=1 --invariant=IndInv
+      - quint verify {{.BATCH_INDUCTIVE_SPEC}} --main=batchReservationInductive {{.APALACHE}} --init=AnyIndInvState --step=batchStep --max-steps=1 --invariant=IndInv
       # 正しい版は invariant が破れず observation に届く。誤りを入れた版は、誤りの observation に届く
       - task: quint:verify:observe
         vars: { ARGS: '{{.OPERATIONS_SPEC}} --main={{.OPERATIONS_MAIN}} {{.APALACHE}} --max-steps={{.OPERATIONS_STEPS}}' }
