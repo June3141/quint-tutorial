@@ -13,8 +13,11 @@
 | `spec/concurrent_operations.qnt` | 入荷・取り置き・確定・取り消しが同時に走るモデル。ロックで更新の消失・売り越し・二重出荷を防げることを確かめる |
 | `spec/lock_order.qnt` | 複数の商品をまとめて取り置くときに、商品のロックを取る順番のモデル。名前の順に取ればデッドロックしないことを確かめる |
 | `spec/expiry_clock.qnt` | 期限の判定に使う時刻を、いつ読むかのモデル。ロックの後に読めば、期限切れで他の人に渡った在庫を二重に使わないことを確かめる |
+| `spec/reader_clock.qnt` | 照会が期限の判定に使う時刻を、いつ読むかのモデル。スナップショットを決める最初の文で読めば、どの時点にもなかった状態を答えないことを確かめる |
+| `spec/admin_removal.qnt` | 管理者どうしが互いを同時に消すモデル。管理者の行をロックしてから数えれば、管理者が 1 人は残ることを確かめる |
+| `spec/batch_reservation.qnt` | まとめての取り置き。在庫の spec を使い、全部通るか全部取り消すか、数量の誤りを在庫不足より先に拒むことを決める。サービスの MBT もこのファイルの検査用モジュールを使う |
 | `crates/domain/` | 在庫と利用者の規則。HTTP も SQL も知らない。`tests/mbt/` の MBT で spec と照合する |
-| `crates/services/` | ユースケース。判断はドメインに任せ、保存先は `ports.rs` の trait で受け取る。在庫は、商品の行をロックして書く `commands` と、ロックを取らずにスナップショットで読む `queries` に分ける。`tests/` はメモリ上の保存先で DB なしに確かめる |
+| `crates/services/` | ユースケース。判断はドメインに任せ、保存先は `ports.rs` の trait で受け取る。在庫は、商品の行をロックして書く `commands` と、ロックを取らずにスナップショットで読む `queries` に分ける。`tests/` はメモリ上の保存先で DB なしに確かめ、`tests/services/mbt.rs` の MBT でまとめての取り置きを含む操作を spec と照合する |
 | `crates/infrastructure/` | `ports.rs` の trait を PostgreSQL で実装する。sqlx はここだけで使い、SQL は `sql/` に 1 クエリ 1 ファイルで置く |
 | `crates/http/` | axum による HTTP API。`routes/` にルーティングを話題ごとに置き、`error.rs` で状態コードと本文を決める |
 | `src/` | 各層をつないで起動するサーバー。`lib.rs` の `app` が PostgreSQL の実装を選ぶ。`config.rs` は環境変数の設定で、`DATABASE_URL` は必須、`BIND_ADDR` は省略時 `0.0.0.0:3000` |

@@ -16,15 +16,7 @@ struct InventoryDriver {
 
 impl InventoryDriver {
     fn record<T>(&mut self, result: std::result::Result<T, InventoryError>) {
-        self.outcome = match result {
-            Ok(_) => spec::Outcome::Ok,
-            Err(InventoryError::InvalidQuantity) => spec::Outcome::InvalidQuantity,
-            Err(InventoryError::NotFound { .. }) => spec::Outcome::NotFound,
-            Err(InventoryError::NotReserved { .. }) => spec::Outcome::NotReserved,
-            Err(InventoryError::AvailableShortage { .. }) => spec::Outcome::AvailableShortage,
-            Err(InventoryError::StockLimitExceeded { .. }) => spec::Outcome::StockLimitExceeded,
-            Err(InventoryError::Expired { .. }) => spec::Outcome::Expired,
-        };
+        self.outcome = spec::Outcome::of(&result);
     }
 }
 

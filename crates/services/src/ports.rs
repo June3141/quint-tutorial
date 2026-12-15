@@ -13,6 +13,9 @@ use stock_reservation_domain::user::{Role, User, UserId};
 pub enum RepositoryError {
     #[error("already exists")]
     Conflict,
+    /// ロックを待ちきれなかった。保存先は動いているので、やり直せば通りうる
+    #[error("timed out waiting for a lock")]
+    Busy,
     #[error(transparent)]
     Unavailable(Box<dyn Error + Send + Sync>),
 }
@@ -43,11 +46,12 @@ pub trait InventoryTx: Send {
         target: Option<u64>,
     ) -> impl Future<Output = Result<LockedInventory, RepositoryError>> + Send;
 
-    /// 商品の行のロックだけを取り、何も読まない。ロックを取る順番だけを決めたいときに使う
+    /// 商品の行のロックだけを取り、何も読まない。ロックを取る順番だけを決めたいときに使う。
+    /// 行がない (一度も入荷していない) 商品はロックできず、`false` を返す
     fn acquire(
         &mut self,
         product: &str,
-    ) -> impl Future<Output = Result<(), RepositoryError>> + Send;
+    ) -> impl Future<Output = Result<bool, RepositoryError>> + Send;
 
     /// 取り置き用の `lock`。次の取り置き ID も割り当てる。拒否されても ID は戻らない
     fn lock_for_reserve(
@@ -157,6 +161,18 @@ pub trait UserRepository: Clone + Send + Sync + 'static {
         ttl: u64,
     ) -> impl Future<Output = Result<Option<IssuedToken>, RepositoryError>> + Send;
 
-    /// 削除済みにする。以後そのトークンでは認証できず、ID は再登録できない。利用者がいないか削除済みなら `false`
-    fn delete(&self, id: &UserId) -> impl Future<Output = Result<bool, RepositoryError>> + Send;
+    /// 削除済みにする。以後そのトークンでは認証できず、ID は再登録できない。
+    /// 最後の管理者は消さない。確かめてから書くまで管理者の削除どうしを直列にし、
+    /// 互いを同時に消して管理者がいなくなることを防ぐ (spec/admin_removal.qnt)
+    fn delete(&self, id: &UserId)
+    -> impl Future<Output = Result<Deletion, RepositoryError>> + Send;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Deletion {
+    Deleted,
+    /// 利用者がいないか、削除済み
+    NotFound,
+    /// 消すと管理者がいなくなる
+    LastAdmin,
 }

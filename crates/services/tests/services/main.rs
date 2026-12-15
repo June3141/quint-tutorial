@@ -1,5 +1,6 @@
 //! ユースケースを、メモリ上の保存先で DB なしに確かめる。
-//! 規則そのものは MBT、SQL とロックは API テストが確かめるので、ここはサービスの組み立てだけを見る
+//! 操作の結果は mbt.rs が spec と照合し、SQL とロックは API テストが確かめる。
+//! ここは spec にない組み立て (権限、照会の形、利用者の管理) を見る
 use stock_reservation_domain::inventory::{InventoryError, RESERVATION_TTL};
 use stock_reservation_domain::user::{Role, User, UserError, UserId};
 use stock_reservation_services::ServiceError;
@@ -11,6 +12,7 @@ use stock_reservation_services::users::UserService;
 use fake::{FakeInventory, FakeUsers};
 
 mod fake;
+mod mbt;
 
 fn user(id: &str, role: Role) -> User {
     User {

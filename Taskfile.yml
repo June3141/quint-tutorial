@@ -15,8 +15,14 @@ vars:
   OPERATIONS_GLOBAL_LOCK: concurrentOperationsGlobalLock
   LOCK_ORDER_SPEC: spec/lock_order_test.qnt
   EXPIRY_CLOCK_SPEC: spec/expiry_clock_test.qnt
+  ADMIN_REMOVAL_SPEC: spec/admin_removal_test.qnt
+  READER_CLOCK_SPEC: spec/reader_clock_test.qnt
+  BATCH_SPEC: spec/batch_reservation_test.qnt
+  BATCH_INDUCTIVE_SPEC: spec/batch_reservation_inductive.qnt
   INDUCTIVE_SPEC: spec/inventory_inductive.qnt
   OPERATIONS_STEPS: 6
+  # 行のない商品を挟んでデッドロックする手順が 7 手。10 手だと lockOrderTest だけで 10 分を超える
+  LOCK_ORDER_STEPS: 8
 
 tasks:
   quint:
@@ -33,7 +39,11 @@ tasks:
       - quint typecheck {{.OPERATIONS_SPEC}}
       - quint typecheck {{.LOCK_ORDER_SPEC}}
       - quint typecheck {{.EXPIRY_CLOCK_SPEC}}
+      - quint typecheck {{.ADMIN_REMOVAL_SPEC}}
+      - quint typecheck {{.READER_CLOCK_SPEC}}
+      - quint typecheck {{.BATCH_SPEC}}
       - quint typecheck {{.INDUCTIVE_SPEC}}
+      - quint typecheck {{.BATCH_INDUCTIVE_SPEC}}
 
   quint:test:
     desc: 名前が Test で終わる run を実行する
@@ -44,8 +54,15 @@ tasks:
       - quint test {{.OPERATIONS_SPEC}} --main={{.OPERATIONS_SHARED_COUNTER}}
       - quint test {{.LOCK_ORDER_SPEC}} --main=lockOrderTest
       - quint test {{.LOCK_ORDER_SPEC}} --main=lockOrderUnsorted
+      - quint test {{.LOCK_ORDER_SPEC}} --main=lockOrderSkipMissing
       - quint test {{.EXPIRY_CLOCK_SPEC}} --main=expiryClockTest
       - quint test {{.EXPIRY_CLOCK_SPEC}} --main=expiryClockAtStart
+      - for: [adminRemovalTest, adminRemovalUnguarded, adminRemovalUnlockedCount]
+        cmd: quint test {{.ADMIN_REMOVAL_SPEC}} --main={{.ITEM}}
+      - quint test {{.READER_CLOCK_SPEC}} --main=readerClockTest
+      - quint test {{.READER_CLOCK_SPEC}} --main=readerClockAfterSnapshot
+      # import した在庫のテストを走らせ直さないよう、まとめての取り置きのテストだけを選ぶ
+      - quint test {{.BATCH_SPEC}} --main=batchReservationTest --match='^batch.*Test$'
 
   quint:run:
     desc: ランダムな操作列で invariant が破れないか探索する
@@ -75,12 +92,22 @@ tasks:
       - quint run {{.OPERATIONS_SPEC}} --main={{.OPERATIONS_SHARED_COUNTER}} --max-steps=30 --observation=duplicateId
       - quint run {{.OPERATIONS_SPEC}} --main={{.OPERATIONS_GLOBAL_LOCK}} --max-steps=30
       - quint run {{.LOCK_ORDER_SPEC}} --main=lockOrderTest --max-steps=20
-      - quint run {{.LOCK_ORDER_SPEC}} --main=lockOrderTest --max-steps=20 --observation=bothLocking
+      - for: [bothLocking, someoneWaiting]
+        cmd: quint run {{.LOCK_ORDER_SPEC}} --main=lockOrderTest --max-steps=20 --observation={{.ITEM}}
       - quint run {{.LOCK_ORDER_SPEC}} --main=lockOrderUnsorted --max-steps=20 --observation=deadlock
+      - quint run {{.LOCK_ORDER_SPEC}} --main=lockOrderSkipMissing --max-steps=20 --observation=deadlock
       - quint run {{.EXPIRY_CLOCK_SPEC}} --main=expiryClockTest --max-steps=20
       - quint run {{.EXPIRY_CLOCK_SPEC}} --main=expiryClockTest --max-steps=20 --observation=bobGotExpiredStock
       - quint run {{.EXPIRY_CLOCK_SPEC}} --main=expiryClockTest --max-steps=20 --observation=aliceConfirmedInTime
       - quint run {{.EXPIRY_CLOCK_SPEC}} --main=expiryClockAtStart --max-steps=20 --observation=doubleUsed
+      - quint run {{.ADMIN_REMOVAL_SPEC}} --main=adminRemovalTest --max-steps=20
+      - quint run {{.ADMIN_REMOVAL_SPEC}} --main=adminRemovalTest --max-steps=20 --observation=bothDeleting
+      - for: [adminRemovalUnguarded, adminRemovalUnlockedCount]
+        cmd: quint run {{.ADMIN_REMOVAL_SPEC}} --main={{.ITEM}} --max-steps=20 --observation=noAdminLeft
+      - quint run {{.READER_CLOCK_SPEC}} --main=readerClockTest --max-steps=20
+      - quint run {{.READER_CLOCK_SPEC}} --main=readerClockTest --max-steps=20 --observation=answeredExpired
+      - quint run {{.READER_CLOCK_SPEC}} --main=readerClockAfterSnapshot --max-steps=20 --observation=phantom
+      - quint run {{.BATCH_SPEC}} --main=batchReservationTest --step=batchStep --invariant=batchKeepsInventoryInvariants --max-steps=30
 
   # Apalache で網羅的に検査する。数分かかるので task ci には入れず、リリース前の CI で流す。
   # 在庫の spec は手数を区切ると 6 手で約 2 分半、8 手で 3 時間以上かかるので、帰納法で確かめる。
@@ -91,9 +118,11 @@ tasks:
     vars:
       APALACHE: --apalache-config=spec/apalache.json
     cmds:
-      # 在庫: 初期状態で IndInv が成り立ち、IndInv が成り立つ任意の状態から 1 手進めても成り立つ
+      # 在庫: 初期状態で IndInv が成り立ち、IndInv が成り立つ任意の状態から 1 手進めても成り立つ。
+      # 1 手は batchStep で進める。batchStep は在庫の step の操作すべてに、まとめての取り置きを足したものなので、
+      # step で別に確かめると同じ確かめを 2 回することになる
       - quint verify {{.INDUCTIVE_SPEC}} --main=inventoryInductive {{.APALACHE}} --max-steps=0 --invariant=IndInv
-      - quint verify {{.INDUCTIVE_SPEC}} --main=inventoryInductive {{.APALACHE}} --init=AnyIndInvState --max-steps=1 --invariant=IndInv
+      - quint verify {{.BATCH_INDUCTIVE_SPEC}} --main=batchReservationInductive {{.APALACHE}} --init=AnyIndInvState --step=batchStep --max-steps=1 --invariant=IndInv
       # 正しい版は invariant が破れず observation に届く。誤りを入れた版は、誤りの observation に届く
       - task: quint:verify:observe
         vars: { ARGS: '{{.OPERATIONS_SPEC}} --main={{.OPERATIONS_MAIN}} {{.APALACHE}} --max-steps={{.OPERATIONS_STEPS}}' }
@@ -103,13 +132,25 @@ tasks:
       - task: quint:verify:observe
         vars: { ARGS: '{{.OPERATIONS_SPEC}} --main={{.OPERATIONS_SHARED_COUNTER}} {{.APALACHE}} --max-steps={{.OPERATIONS_STEPS}}' }
       - task: quint:verify:observe
-        vars: { ARGS: '{{.LOCK_ORDER_SPEC}} --main=lockOrderTest {{.APALACHE}} --max-steps=20' }
+        vars: { ARGS: '{{.LOCK_ORDER_SPEC}} --main=lockOrderTest {{.APALACHE}} --max-steps={{.LOCK_ORDER_STEPS}}' }
       - task: quint:verify:observe
-        vars: { ARGS: '{{.LOCK_ORDER_SPEC}} --main=lockOrderUnsorted {{.APALACHE}} --max-steps=20' }
+        vars: { ARGS: '{{.LOCK_ORDER_SPEC}} --main=lockOrderUnsorted {{.APALACHE}} --max-steps={{.LOCK_ORDER_STEPS}}' }
+      - task: quint:verify:observe
+        vars: { ARGS: '{{.LOCK_ORDER_SPEC}} --main=lockOrderSkipMissing {{.APALACHE}} --max-steps={{.LOCK_ORDER_STEPS}}' }
       - task: quint:verify:observe
         vars: { ARGS: '{{.EXPIRY_CLOCK_SPEC}} --main=expiryClockTest {{.APALACHE}} --max-steps=20' }
       - task: quint:verify:observe
         vars: { ARGS: '{{.EXPIRY_CLOCK_SPEC}} --main=expiryClockAtStart {{.APALACHE}} --max-steps=20' }
+      - task: quint:verify:observe
+        vars: { ARGS: '{{.ADMIN_REMOVAL_SPEC}} --main=adminRemovalTest {{.APALACHE}} --max-steps=10' }
+      - task: quint:verify:observe
+        vars: { ARGS: '{{.ADMIN_REMOVAL_SPEC}} --main=adminRemovalUnguarded {{.APALACHE}} --max-steps=10' }
+      - task: quint:verify:observe
+        vars: { ARGS: '{{.ADMIN_REMOVAL_SPEC}} --main=adminRemovalUnlockedCount {{.APALACHE}} --max-steps=10' }
+      - task: quint:verify:observe
+        vars: { ARGS: '{{.READER_CLOCK_SPEC}} --main=readerClockTest {{.APALACHE}} --max-steps=10' }
+      - task: quint:verify:observe
+        vars: { ARGS: '{{.READER_CLOCK_SPEC}} --main=readerClockAfterSnapshot {{.APALACHE}} --max-steps=10' }
 
   # quint verify --search-observations は、observation に届かなくても成功で終わる。
   # 届かないと、正しい版の invariant は何も検査しておらず、誤りを入れた版は誤りを示せていないので、失敗にする

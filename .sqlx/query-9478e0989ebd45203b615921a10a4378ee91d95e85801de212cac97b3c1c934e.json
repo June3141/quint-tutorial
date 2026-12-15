@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- このトランザクションの中だけ、ロックを待つ上限を決める (第 3 引数 true でトランザクション限り)\nSELECT set_config('lock_timeout', $1, true) AS \"lock_timeout!\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "lock_timeout!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "9478e0989ebd45203b615921a10a4378ee91d95e85801de212cac97b3c1c934e"
+}

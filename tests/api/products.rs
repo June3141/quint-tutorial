@@ -58,3 +58,36 @@ async fn unknown_product_has_no_stock(pool: PgPool) {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, json!({"stock": 0, "available": 0}));
 }
+
+// PostgreSQL の文字列は NUL 文字を持てない。DB に渡すと 500 になるので、入力の誤りとして先に拒む
+#[sqlx::test]
+async fn product_with_nul_is_bad_request(pool: PgPool) {
+    let app = app(pool).await;
+
+    for (method, uri, body) in [
+        ("GET", "/products/apple%00", None),
+        (
+            "POST",
+            "/products/apple%00/restock",
+            Some(json!({ "quantity": 1 })),
+        ),
+        (
+            "POST",
+            "/reservations",
+            Some(json!({ "product": "apple\0", "quantity": 1 })),
+        ),
+        (
+            "POST",
+            "/reservations/batch",
+            Some(json!({ "items": [{ "product": "apple\0", "quantity": 1 }] })),
+        ),
+    ] {
+        let (status, response) = send(&app, method, uri, body).await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "{method} {uri}: {response}"
+        );
+        assert_eq!(response["code"], "InvalidProduct", "{method} {uri}");
+    }
+}
