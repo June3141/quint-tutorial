@@ -14,8 +14,35 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verify:
+  # 検査のまとまりを Taskfile の quint:verify: で始まる task から拾う。
+  # matrix に手で並べると、Taskfile に足したまとまりが CI から黙って抜ける
+  groups:
     runs-on: ubuntu-latest
+    outputs:
+      tasks: ${{ steps.list.outputs.tasks }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
+        with:
+          version: 3.55.0
+          checksum: 82ed42072d958476ee5da1619366bcc6bff06cc567eb1403e83be3b03a21dd03
+
+      - id: list
+        run: |
+          set -euo pipefail
+          tasks=$(task --list-all --json | jq -c '[.tasks[].name | select(startswith("quint:verify:"))]')
+          test "$tasks" != "[]"
+          echo "tasks=$tasks" >> "$GITHUB_OUTPUT"
+
+  # Apalache のサーバーは 1 つで、同じ環境で検査を同時に流すと接続が切れるので、まとまりごとに job を分ける
+  verify:
+    needs: groups
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        task: ${{ fromJSON(needs.groups.outputs.tasks) }}
     env:
       QUINT_VERSION: 0.35.0
       # quint の版を変えたら、quint の dist/src/apalache.js の DEFAULT_APALACHE_VERSION_TAG に合わせて、
@@ -57,4 +84,4 @@ jobs:
           version: 3.55.0
           checksum: 82ed42072d958476ee5da1619366bcc6bff06cc567eb1403e83be3b03a21dd03
 
-      - run: task quint:verify
+      - run: task ${{ matrix.task }}
