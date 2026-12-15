@@ -21,32 +21,40 @@ impl PgInventoryReader {
 
     /// READ COMMITTED では文ごとに見える時点が変わり、在庫と取り置きの間に入った確定の分だけ販売可能数がずれる。
     /// REPEATABLE READ ならトランザクションの中の文はすべて最初の文の時点を見る
-    async fn begin(&self) -> Result<Transaction<'static, Postgres>, RepositoryError> {
-        self.pool
+    /// 期限の判定に使う時刻を、スナップショットを決める最初の文で読む (spec/reader_clock.qnt)。
+    /// 後の文で読むと、スナップショットに見えない確定の後の時刻で判定し、確定した取り置きを期限切れと答えうる
+    async fn begin(&self) -> Result<(Transaction<'static, Postgres>, i64), RepositoryError> {
+        let mut tx = self
+            .pool
             .begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             .await
-            .map_err(unavailable)
+            .map_err(unavailable)?;
+        let now = sqlx::query_file_scalar!("sql/current_time.sql")
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+        Ok((tx, now))
     }
 }
 
 impl InventoryReader for PgInventoryReader {
     async fn product(&self, product: &str) -> Result<InventorySnapshot, RepositoryError> {
-        let mut tx = self.begin().await?;
-        snapshot_of(&mut tx, product, None).await
+        let (mut tx, now) = self.begin().await?;
+        snapshot_of(&mut tx, now, product, None).await
     }
 
     async fn product_of_reservation(
         &self,
         id: u64,
     ) -> Result<Option<InventorySnapshot>, RepositoryError> {
-        let mut tx = self.begin().await?;
+        let (mut tx, now) = self.begin().await?;
         let product = sqlx::query_file_scalar!("sql/product_of_reservation.sql", id as i64)
             .fetch_optional(&mut *tx)
             .await
             .map_err(unavailable)?;
 
         match product {
-            Some(product) => Ok(Some(snapshot_of(&mut tx, &product, Some(id)).await?)),
+            Some(product) => Ok(Some(snapshot_of(&mut tx, now, &product, Some(id)).await?)),
             None => Ok(None),
         }
     }
@@ -65,11 +73,7 @@ impl InventoryReader for PgInventoryReader {
                 now: 0,
             });
         };
-        let mut tx = self.begin().await?;
-        let now = sqlx::query_file_scalar!("sql/current_time.sql")
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(unavailable)?;
+        let (mut tx, now) = self.begin().await?;
         let reservations = sqlx::query_file_as!(
             ReservationRow,
             "sql/reservations_of_owner.sql",
@@ -94,13 +98,10 @@ impl InventoryReader for PgInventoryReader {
 /// 読み取り専用のトランザクションなので、コミットせずに捨ててよい
 async fn snapshot_of(
     tx: &mut Transaction<'static, Postgres>,
+    now: i64,
     product: &str,
     target: Option<u64>,
 ) -> Result<InventorySnapshot, RepositoryError> {
-    let now = sqlx::query_file_scalar!("sql/current_time.sql")
-        .fetch_one(&mut **tx)
-        .await
-        .map_err(unavailable)?;
     let stock = sqlx::query_file_scalar!("sql/product_stock.sql", product)
         .fetch_optional(&mut **tx)
         .await
