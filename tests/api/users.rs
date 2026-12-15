@@ -113,6 +113,26 @@ async fn empty_user_id_is_bad_request(pool: PgPool) {
     assert_eq!(body["code"], "InvalidUserId");
 }
 
+// PostgreSQL の文字列は NUL 文字を持てない。DB に渡すと 500 になるので、入力の誤りとして先に拒む
+#[sqlx::test]
+async fn user_id_with_nul_is_bad_request(pool: PgPool) {
+    let app = app(pool).await;
+
+    for (method, uri, body) in [
+        ("POST", "/users", Some(json!({ "id": "dave\0" }))),
+        ("POST", "/users/dave%00/token", None),
+        ("DELETE", "/users/dave%00", None),
+    ] {
+        let (status, response) = send(&app, method, uri, body).await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "{method} {uri}: {response}"
+        );
+        assert_eq!(response["code"], "InvalidUserId", "{method} {uri}");
+    }
+}
+
 #[sqlx::test]
 async fn reissued_token_replaces_old_one(pool: PgPool) {
     let app = app(pool).await;
