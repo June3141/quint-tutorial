@@ -9,8 +9,10 @@ use serde::de::IgnoredAny;
 use stock_reservation_domain::inventory::{Reservation, Status};
 use stock_reservation_domain::user::{Role, User, UserId};
 use stock_reservation_services::ServiceError;
-use stock_reservation_services::inventory::{InventoryCommands, ReservationRequest};
-use stock_reservation_services::ports::InventoryUnitOfWork;
+use stock_reservation_services::inventory::{
+    InventoryCommands, InventoryQueries, ReservationRequest, ReservationState,
+};
+use stock_reservation_services::ports::{InventoryReader, InventoryUnitOfWork};
 use tokio::runtime::Runtime;
 
 use super::spec;
@@ -18,8 +20,10 @@ use super::spec;
 /// spec の操作を受ける保存先。状態はコミット済みのものだけを返す
 pub trait Backend: Sized {
     type UnitOfWork: InventoryUnitOfWork;
+    type Reader: InventoryReader;
 
     fn unit_of_work(&self) -> Self::UnitOfWork;
+    fn reader(&self) -> Self::Reader;
     /// spec の init と同じ、何もない状態に戻す
     fn reset(&mut self) -> impl Future<Output = anyhow::Result<()>>;
     /// 保存先が期限の判定に使う時刻を進める
@@ -65,6 +69,7 @@ pub struct ServiceDriver<B: Backend> {
     runtime: Runtime,
     backend: B,
     commands: InventoryCommands<B::UnitOfWork>,
+    queries: InventoryQueries<B::Reader>,
     ids: Ids,
     outcome: spec::Outcome,
     now: u64,
@@ -81,6 +86,7 @@ impl<B: Backend> ServiceDriver<B> {
         let backend = runtime.block_on(connect);
         Self {
             commands: InventoryCommands::new(backend.unit_of_work()),
+            queries: InventoryQueries::new(backend.reader()),
             runtime,
             backend,
             ids: Ids::default(),
@@ -103,9 +109,75 @@ impl<B: Backend> ServiceDriver<B> {
 
     fn refresh(&mut self) -> Result {
         self.committed = self.runtime.block_on(self.backend.committed())?;
+        self.runtime.block_on(self.check_queries())
+    }
+
+    /// 照会がコミット済みの状態と合うかを確かめる。spec は照会を持たないので、
+    /// 期待する値は spec の available と同じ定義でコミット済みの状態から作る。
+    /// 照会の計算はドメインに任せているので、ここで見るのは保存先が読む行と時刻である
+    async fn check_queries(&self) -> Result {
+        let (stock, reservations) = &self.committed;
+        let is_active = |r: &Reservation| r.status == Status::Reserved && r.expires_at > self.now;
+
+        // 入荷したことのない商品も、在庫 0 として照会できる
+        let products = stock.keys().map(String::as_str).chain(["never-stocked"]);
+        for product in products {
+            let held: u64 = reservations
+                .values()
+                .filter(|r| r.product == product && is_active(r))
+                .map(|r| r.quantity)
+                .sum();
+            let expected = stock.get(product).copied().unwrap_or(0);
+            let got = self.queries.product(product).await?;
+            anyhow::ensure!(
+                (got.stock, got.available) == (expected, expected - held),
+                "product {product}: queried {got:?}, committed stock {expected} with {held} held"
+            );
+        }
+
+        for user in USERS {
+            let expected: Vec<_> = reservations
+                .iter()
+                .filter(|(_, r)| r.owner.as_str() == user)
+                .map(|(&id, r)| {
+                    let state = match r.status {
+                        Status::Reserved if !is_active(r) => ReservationState::Expired,
+                        Status::Reserved => ReservationState::Reserved,
+                        Status::Confirmed => ReservationState::Confirmed,
+                        Status::Cancelled => ReservationState::Cancelled,
+                    };
+                    (id, r.product.clone(), r.quantity, state)
+                })
+                .collect();
+            // 1 ページを小さくして、区切りをまたいでも抜けや重複がないことも見る
+            let mut got = Vec::new();
+            let mut after = None;
+            loop {
+                let page = self
+                    .queries
+                    .reservations(&member(user.to_owned()), after, Some(2))
+                    .await?;
+                got.extend(
+                    page.items
+                        .into_iter()
+                        .map(|v| (v.id, v.product, v.quantity, v.state)),
+                );
+                match page.next {
+                    Some(next) => after = Some(next),
+                    None => break,
+                }
+            }
+            anyhow::ensure!(
+                got == expected,
+                "reservations of {user}: queried {got:?}, committed {expected:?}"
+            );
+        }
         Ok(())
     }
 }
+
+// spec/inventory_test.qnt の USERS。照会は持ち主ごとなので、全員の一覧を確かめる
+const USERS: [&str; 2] = ["alice", "bob"];
 
 // spec の入荷は管理者の操作で、誰が行うかを持たない。取り置きの利用者は spec の USERS の一般利用者
 fn admin() -> User {

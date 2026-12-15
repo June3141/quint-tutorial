@@ -18,8 +18,13 @@ struct Fake(FakeInventory);
 
 impl Backend for Fake {
     type UnitOfWork = FakeInventory;
+    type Reader = FakeInventory;
 
     fn unit_of_work(&self) -> FakeInventory {
+        self.0.clone()
+    }
+
+    fn reader(&self) -> FakeInventory {
         self.0.clone()
     }
 
