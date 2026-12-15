@@ -85,6 +85,34 @@ async fn empty_batch_is_bad_request(pool: PgPool) {
     assert_eq!(response["code"], "InvalidQuantity");
 }
 
+// 1 件ずつの取り置きと spec の reserve は、数量 0 を在庫不足より先に拒む。
+// まとめての取り置きも、ほかの品目の在庫によらず同じ理由で拒む
+#[sqlx::test]
+async fn zero_quantity_in_batch_is_bad_request_before_stock_checks(pool: PgPool) {
+    let app = app(pool).await;
+    send(
+        &app,
+        "POST",
+        "/products/banana/restock",
+        Some(json!({ "quantity": 1 })),
+    )
+    .await;
+
+    // apple は入荷したことがなく、名前の順で banana より先にロックする
+    let (status, response) = send(
+        &app,
+        "POST",
+        "/reservations/batch",
+        Some(json!({ "items": [
+            { "product": "banana", "quantity": 0 },
+            { "product": "apple", "quantity": 1 },
+        ] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{response}");
+    assert_eq!(response["code"], "InvalidQuantity");
+}
+
 // spec/lock_order.qnt と同じく、逆の順番で商品を書いたまとめての取り置きを同時に送る。
 // 書かれた順にロックを取ると互いを待って止まり、PostgreSQL がデッドロックとして片方を失敗させる
 #[sqlx::test]
