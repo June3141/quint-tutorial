@@ -113,8 +113,19 @@ tasks:
   # 在庫の spec は手数を区切ると 6 手で約 2 分半、8 手で 3 時間以上かかるので、帰納法で確かめる。
   # spec/apalache.json は、処理を終えて次の手がない状態を違反と見なさないための設定。
   # 期限とロックの順番の spec は全員が終えると止まる。デッドロックは spec 自身の observation で調べる
+  # Apalache のサーバーは 1 つで、検査を同時に流すと接続が切れるので、手元では順に流す。
+  # CI は quint:verify: で始まる task を一覧から拾い、別々の job で並列に流す
   quint:verify:
     desc: Quint spec を Apalache で網羅的に検査する。数分かかる
+    cmds:
+      - task: quint:verify:inventory
+      - task: quint:verify:operations
+      - task: quint:verify:lock-order
+      - task: quint:verify:clocks
+      - task: quint:verify:admin
+
+  quint:verify:inventory:
+    desc: Apalache で在庫の invariant を帰納法で確かめる
     vars:
       APALACHE: --apalache-config=spec/apalache.json
     cmds:
@@ -123,6 +134,12 @@ tasks:
       # step で別に確かめると同じ確かめを 2 回することになる
       - quint verify {{.INDUCTIVE_SPEC}} --main=inventoryInductive {{.APALACHE}} --max-steps=0 --invariant=IndInv
       - quint verify {{.BATCH_INDUCTIVE_SPEC}} --main=batchReservationInductive {{.APALACHE}} --init=AnyIndInvState --step=batchStep --max-steps=1 --invariant=IndInv
+
+  quint:verify:operations:
+    desc: Apalache で同時に走る操作のモデルを確かめる
+    vars:
+      APALACHE: --apalache-config=spec/apalache.json
+    cmds:
       # 正しい版は invariant が破れず observation に届く。誤りを入れた版は、誤りの observation に届く
       - task: quint:verify:observe
         vars: { ARGS: '{{.OPERATIONS_SPEC}} --main={{.OPERATIONS_MAIN}} {{.APALACHE}} --max-steps={{.OPERATIONS_STEPS}}' }
@@ -131,26 +148,44 @@ tasks:
         vars: { ARGS: '{{.OPERATIONS_SPEC}} --main={{.OPERATIONS_NO_LOCK}} {{.APALACHE}} --max-steps={{.OPERATIONS_STEPS}}' }
       - task: quint:verify:observe
         vars: { ARGS: '{{.OPERATIONS_SPEC}} --main={{.OPERATIONS_SHARED_COUNTER}} {{.APALACHE}} --max-steps={{.OPERATIONS_STEPS}}' }
+
+  quint:verify:lock-order:
+    desc: Apalache でロックの順番のモデルを確かめる
+    vars:
+      APALACHE: --apalache-config=spec/apalache.json
+    cmds:
       - task: quint:verify:observe
         vars: { ARGS: '{{.LOCK_ORDER_SPEC}} --main=lockOrderTest {{.APALACHE}} --max-steps={{.LOCK_ORDER_STEPS}}' }
       - task: quint:verify:observe
         vars: { ARGS: '{{.LOCK_ORDER_SPEC}} --main=lockOrderUnsorted {{.APALACHE}} --max-steps={{.LOCK_ORDER_STEPS}}' }
       - task: quint:verify:observe
         vars: { ARGS: '{{.LOCK_ORDER_SPEC}} --main=lockOrderSkipMissing {{.APALACHE}} --max-steps={{.LOCK_ORDER_STEPS}}' }
+
+  quint:verify:clocks:
+    desc: Apalache で期限と照会の時刻のモデルを確かめる
+    vars:
+      APALACHE: --apalache-config=spec/apalache.json
+    cmds:
       - task: quint:verify:observe
         vars: { ARGS: '{{.EXPIRY_CLOCK_SPEC}} --main=expiryClockTest {{.APALACHE}} --max-steps=20' }
       - task: quint:verify:observe
         vars: { ARGS: '{{.EXPIRY_CLOCK_SPEC}} --main=expiryClockAtStart {{.APALACHE}} --max-steps=20' }
+      - task: quint:verify:observe
+        vars: { ARGS: '{{.READER_CLOCK_SPEC}} --main=readerClockTest {{.APALACHE}} --max-steps=10' }
+      - task: quint:verify:observe
+        vars: { ARGS: '{{.READER_CLOCK_SPEC}} --main=readerClockAfterSnapshot {{.APALACHE}} --max-steps=10' }
+
+  quint:verify:admin:
+    desc: Apalache で管理者の削除のモデルを確かめる
+    vars:
+      APALACHE: --apalache-config=spec/apalache.json
+    cmds:
       - task: quint:verify:observe
         vars: { ARGS: '{{.ADMIN_REMOVAL_SPEC}} --main=adminRemovalTest {{.APALACHE}} --max-steps=10' }
       - task: quint:verify:observe
         vars: { ARGS: '{{.ADMIN_REMOVAL_SPEC}} --main=adminRemovalUnguarded {{.APALACHE}} --max-steps=10' }
       - task: quint:verify:observe
         vars: { ARGS: '{{.ADMIN_REMOVAL_SPEC}} --main=adminRemovalUnlockedCount {{.APALACHE}} --max-steps=10' }
-      - task: quint:verify:observe
-        vars: { ARGS: '{{.READER_CLOCK_SPEC}} --main=readerClockTest {{.APALACHE}} --max-steps=10' }
-      - task: quint:verify:observe
-        vars: { ARGS: '{{.READER_CLOCK_SPEC}} --main=readerClockAfterSnapshot {{.APALACHE}} --max-steps=10' }
 
   # quint verify --search-observations は、observation に届かなくても成功で終わる。
   # 届かないと、正しい版の invariant は何も検査しておらず、誤りを入れた版は誤りを示せていないので、失敗にする
