@@ -1,6 +1,6 @@
 use sqlx::PgPool;
 
-use super::unavailable;
+use super::{set_lock_timeout, unavailable};
 use stock_reservation_domain::user::{Role, User, UserId};
 use stock_reservation_services::ports::{Deletion, IssuedToken, RepositoryError, UserRepository};
 
@@ -68,6 +68,7 @@ impl UserRepository for PgUserRepository {
 
     async fn delete(&self, id: &UserId) -> Result<Deletion, RepositoryError> {
         let mut tx = self.pool.begin().await.map_err(unavailable)?;
+        set_lock_timeout(&mut tx).await?;
         let admins = sqlx::query_file_scalar!("sql/lock_admins.sql")
             .fetch_all(&mut *tx)
             .await
