@@ -11,3 +11,7 @@ thiserror.workspace = true
 
 [dev-dependencies]
 tokio.workspace = true
+quint-connect.workspace = true
+serde.workspace = true
+# quint-connect の switch! マクロが展開先で anyhow を使う
+anyhow.workspace = true
