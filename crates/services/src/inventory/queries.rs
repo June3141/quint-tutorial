@@ -73,6 +73,7 @@ impl<R: InventoryReader> InventoryQueries<R> {
 
     /// 入荷したことのない商品も在庫 0 として返す。spec が在庫のない商品を在庫 0 と扱うのに合わせる
     pub async fn product(&self, product: &str) -> Result<ProductStock, ServiceError> {
+        super::check_product(product)?;
         let snapshot = self.reader.product(product).await?;
 
         Ok(ProductStock {
