@@ -49,5 +49,9 @@ tracing-subscriber.workspace = true
 
 [dev-dependencies]
 http-body-util.workspace = true
+quint-connect.workspace = true
+serde.workspace = true
+# quint-connect の switch! マクロが展開先で anyhow を使う
+anyhow.workspace = true
 serde_json.workspace = true
 tower.workspace = true

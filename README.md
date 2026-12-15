@@ -24,6 +24,7 @@
 | `migrations/` | DB のテーブル定義 |
 | `Dockerfile` | アプリのイメージ。ビルド中は DB がないので、`.sqlx/` の型情報で SQL のマクロを展開する |
 | `tests/api/` | HTTP 越しの API テスト |
+| `tests/mbt_postgres/` | サービスを PostgreSQL の保存先で動かし、まとめての取り置きを含む操作を spec と照合する MBT。SQL の条件と型の変換を見る。`DATABASE_URL` のサーバーに使い捨ての DB を作る |
 
 各 spec の検査用モジュールは、同じ名前に `_test` を付けたファイルにあります。
 

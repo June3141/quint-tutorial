@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- 今の時刻 (UNIX 時刻の秒)。接続に stock_reservation.now が設定されていれば、その値を使う。\n-- これは MBT が DB の時刻を spec の時刻にそろえるための口で、本番では設定しないので clock_timestamp() を読む。\n-- 実時間の時刻を期限だけずらして合わせると、テストが秒の境目をまたいだときに結果がぶれる\nSELECT COALESCE(\n    nullif(current_setting('stock_reservation.now', true), '')::bigint,\n    extract(epoch FROM clock_timestamp())::bigint\n) AS \"now!\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "now!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "481421782809dfbee785d519e71bab180d75b653cd3e45bc942e6bb9e9ed769f"
+}
