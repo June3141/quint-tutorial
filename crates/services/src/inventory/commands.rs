@@ -60,7 +60,9 @@ impl<U: InventoryUnitOfWork> InventoryCommands<U> {
         actor: &User,
         requests: &[ReservationRequest],
     ) -> Result<Vec<u64>, ServiceError> {
-        if requests.is_empty() {
+        // 数量の誤りは、在庫を見る前に拒む。ロックの段階の拒否より後に回すと、
+        // 同じ誤りでもほかの品目の在庫しだいで理由が変わる
+        if requests.is_empty() || requests.iter().any(|request| request.quantity == 0) {
             return Err(InventoryError::InvalidQuantity.into());
         }
         if requests.len() > MAX_BATCH_ITEMS {
