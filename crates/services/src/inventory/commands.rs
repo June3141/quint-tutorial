@@ -1,3 +1,4 @@
+use super::check_product;
 use crate::ServiceError;
 use crate::ports::{InventoryTx, InventoryUnitOfWork, LockedInventory};
 use crate::users::require_admin;
@@ -31,6 +32,7 @@ impl<U: InventoryUnitOfWork> InventoryCommands<U> {
         quantity: u64,
     ) -> Result<(), ServiceError> {
         require_admin(actor)?;
+        check_product(product)?;
 
         let mut tx = self.unit_of_work.begin().await?;
         tx.ensure_product(product).await?;
@@ -48,6 +50,7 @@ impl<U: InventoryUnitOfWork> InventoryCommands<U> {
         actor: &User,
         request: &ReservationRequest,
     ) -> Result<u64, ServiceError> {
+        check_product(&request.product)?;
         let mut tx = self.unit_of_work.begin().await?;
         let id = reserve_in(&mut tx, actor, request).await?;
         tx.commit().await?;
@@ -67,6 +70,9 @@ impl<U: InventoryUnitOfWork> InventoryCommands<U> {
             return Err(ServiceError::TooManyItems {
                 max: MAX_BATCH_ITEMS,
             });
+        }
+        for request in requests {
+            check_product(&request.product)?;
         }
 
         let mut tx = self.unit_of_work.begin().await?;

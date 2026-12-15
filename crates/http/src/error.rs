@@ -62,6 +62,9 @@ impl IntoResponse for ApiError {
             ServiceError::TooManyItems { .. } => {
                 coded_error(StatusCode::BAD_REQUEST, "TooManyItems", error.to_string())
             }
+            ServiceError::InvalidProduct => {
+                coded_error(StatusCode::BAD_REQUEST, "InvalidProduct", error.to_string())
+            }
             ServiceError::InvalidPageSize { .. } => coded_error(
                 StatusCode::BAD_REQUEST,
                 "InvalidPageSize",
