@@ -1,5 +1,5 @@
 use super::ServiceError;
-use super::ports::{IssuedToken, RepositoryError, UserRepository};
+use super::ports::{Deletion, IssuedToken, RepositoryError, UserRepository};
 use stock_reservation_domain::user::{Role, TOKEN_TTL, User, UserError, UserId};
 
 #[derive(Clone)]
@@ -68,10 +68,10 @@ impl<R: UserRepository> UserService<R> {
             return Err(UserError::CannotDeleteSelf.into());
         }
 
-        if self.users.delete(&id).await? {
-            Ok(())
-        } else {
-            Err(UserError::NotFound.into())
+        match self.users.delete(&id).await? {
+            Deletion::Deleted => Ok(()),
+            Deletion::NotFound => Err(UserError::NotFound.into()),
+            Deletion::LastAdmin => Err(UserError::LastAdmin.into()),
         }
     }
 }

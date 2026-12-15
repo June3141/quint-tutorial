@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use stock_reservation_domain::inventory::{Inventory, Reservation};
 use stock_reservation_domain::user::{Role, User, UserId};
 use stock_reservation_services::ports::{
-    InventoryReader, InventorySnapshot, InventoryTx, InventoryUnitOfWork, IssuedToken,
+    Deletion, InventoryReader, InventorySnapshot, InventoryTx, InventoryUnitOfWork, IssuedToken,
     LockedInventory, OwnerReservations, RepositoryError, UserRepository,
 };
 
@@ -273,14 +273,22 @@ impl UserRepository for FakeUsers {
         }))
     }
 
-    async fn delete(&self, id: &UserId) -> Result<bool, RepositoryError> {
+    async fn delete(&self, id: &UserId) -> Result<Deletion, RepositoryError> {
         let mut by_token = self.by_token.lock().unwrap();
+        let mut admins = by_token.values().filter(|user| user.role.is_admin());
+        if admins.next().is_some_and(|admin| &admin.id == id) && admins.next().is_none() {
+            return Ok(Deletion::LastAdmin);
+        }
         let before = by_token.len();
         by_token.retain(|_, user| &user.id != id);
         let deleted = by_token.len() < before;
         if deleted {
             self.deleted.lock().unwrap().push(id.clone());
         }
-        Ok(deleted)
+        Ok(if deleted {
+            Deletion::Deleted
+        } else {
+            Deletion::NotFound
+        })
     }
 }

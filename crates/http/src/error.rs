@@ -51,6 +51,9 @@ impl IntoResponse for ApiError {
             ServiceError::User(UserError::NotFound) => {
                 coded_error(StatusCode::NOT_FOUND, "UserNotFound", error.to_string())
             }
+            ServiceError::User(UserError::LastAdmin) => {
+                coded_error(StatusCode::CONFLICT, "LastAdmin", error.to_string())
+            }
             ServiceError::User(UserError::CannotDeleteSelf) => coded_error(
                 StatusCode::BAD_REQUEST,
                 "CannotDeleteSelf",
