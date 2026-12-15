@@ -57,6 +57,14 @@ impl InventoryReader for PgInventoryReader {
         after: Option<u64>,
         limit: usize,
     ) -> Result<OwnerReservations, RepositoryError> {
+        // ID は BIGINT に収まるので、それより大きい after の後ろには何もない。
+        // `as` で変換すると負になり、先頭から読んでしまう
+        let Ok(after) = after.map(i64::try_from).transpose() else {
+            return Ok(OwnerReservations {
+                reservations: Vec::new(),
+                now: 0,
+            });
+        };
         let mut tx = self.begin().await?;
         let now = sqlx::query_file_scalar!("sql/current_time.sql")
             .fetch_one(&mut *tx)
@@ -66,7 +74,7 @@ impl InventoryReader for PgInventoryReader {
             ReservationRow,
             "sql/reservations_of_owner.sql",
             owner.as_str(),
-            after.map(|id| id as i64),
+            after,
             limit as i64
         )
         .fetch_all(&mut *tx)

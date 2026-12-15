@@ -97,7 +97,8 @@ impl<R: InventoryReader> InventoryQueries<R> {
         Ok(ReservationView::of(id, reservation, snapshot.now))
     }
 
-    /// 自分の取り置きを ID の順に返す。ID で区切るので、読む間に取り置きが増えても重複や抜けが出ない
+    /// 自分の取り置きを ID の順に返す。ID で区切るので、ページをめくる間に取り置きが増えても重複は出ない。
+    /// ID はロックの前に採番するので、コミットの順は ID の順と限らず、めくる間にできた取り置きは出ないことがある
     pub async fn reservations(
         &self,
         actor: &User,
