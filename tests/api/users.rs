@@ -277,6 +277,54 @@ async fn admins_deleting_each_other_keep_one_admin(pool: PgPool) {
     assert_eq!(admins, 1);
 }
 
+// 取り置きを作るときの外部キーの確認は、持ち主の行に FOR KEY SHARE を取る。
+// 管理者の行のロックがこれとぶつかると、管理者の誰かが取り置きを作っている間はどの削除も待たされる
+#[sqlx::test]
+async fn delete_does_not_wait_for_admins_reservation(pool: PgPool) {
+    let app = app(pool.clone()).await;
+
+    // 取り置きを作っている途中の管理者のトランザクションと同じロックを持ち続ける
+    let mut holder = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM users WHERE id = 'admin' FOR KEY SHARE")
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+
+    let response = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        send(&app, "DELETE", "/users/alice", None),
+    )
+    .await;
+    holder.rollback().await.unwrap();
+
+    let (status, body) = response.expect("the delete waited for the admin's reservation");
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+}
+
+// 管理者の行のロックを持ったまま止まった取引があっても、削除は待ち続けない。
+// 待ち続けると接続を持ったままになり、接続が尽きると無関係な照会や認証まで止まる
+#[sqlx::test]
+async fn delete_waiting_too_long_for_admin_lock_is_service_unavailable(pool: PgPool) {
+    let app = app(pool.clone()).await;
+
+    let mut holder = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM users WHERE id = 'admin' FOR NO KEY UPDATE")
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+
+    let response = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        send(&app, "DELETE", "/users/alice", None),
+    )
+    .await;
+    holder.rollback().await.unwrap();
+
+    let (status, body) = response.expect("the delete kept waiting for the lock");
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(body["code"], "Busy", "{body}");
+}
+
 /// ロックを待っている文が count 個になるまで待つ。5 秒たっても揃わなければ失敗にする
 async fn wait_until_waiting_on_lock(pool: &PgPool, count: i64) {
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
