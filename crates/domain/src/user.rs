@@ -1,12 +1,13 @@
 use thiserror::Error;
 
-/// 利用者 ID。空の ID は作れない
+/// 利用者 ID。空の ID と、NUL 文字を含む ID は作れない
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UserId(String);
 
 impl UserId {
     pub fn parse(id: String) -> Result<Self, UserError> {
-        if id.is_empty() {
+        // NUL 文字は PostgreSQL の文字列に保存できず、通すと入力の誤りが保存先の失敗 (500) になる
+        if id.is_empty() || id.contains('\0') {
             return Err(UserError::InvalidUserId);
         }
         Ok(Self(id))
@@ -51,7 +52,7 @@ pub struct User {
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum UserError {
-    #[error("user id must not be empty")]
+    #[error("user id must not be empty or contain NUL")]
     InvalidUserId,
     #[error("user already exists")]
     AlreadyExists,
@@ -59,4 +60,6 @@ pub enum UserError {
     NotFound,
     #[error("you cannot delete yourself")]
     CannotDeleteSelf,
+    #[error("the last admin cannot be deleted")]
+    LastAdmin,
 }

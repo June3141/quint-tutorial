@@ -1,7 +1,8 @@
+use super::check_product;
 use crate::ServiceError;
 use crate::ports::{InventoryTx, InventoryUnitOfWork, LockedInventory};
 use crate::users::require_admin;
-use stock_reservation_domain::inventory::InventoryError;
+use stock_reservation_domain::inventory::{Inventory, InventoryError};
 use stock_reservation_domain::user::User;
 
 /// まとめての取り置きで、1 回に書ける商品の数。超えると 1 つのリクエストが多数の行のロックを長く持ち、他の取り置きを止められる
@@ -31,6 +32,7 @@ impl<U: InventoryUnitOfWork> InventoryCommands<U> {
         quantity: u64,
     ) -> Result<(), ServiceError> {
         require_admin(actor)?;
+        check_product(product)?;
 
         let mut tx = self.unit_of_work.begin().await?;
         tx.ensure_product(product).await?;
@@ -48,6 +50,7 @@ impl<U: InventoryUnitOfWork> InventoryCommands<U> {
         actor: &User,
         request: &ReservationRequest,
     ) -> Result<u64, ServiceError> {
+        check_product(&request.product)?;
         let mut tx = self.unit_of_work.begin().await?;
         let id = reserve_in(&mut tx, actor, request).await?;
         tx.commit().await?;
@@ -60,7 +63,9 @@ impl<U: InventoryUnitOfWork> InventoryCommands<U> {
         actor: &User,
         requests: &[ReservationRequest],
     ) -> Result<Vec<u64>, ServiceError> {
-        if requests.is_empty() {
+        // 数量の誤りは、在庫を見る前に拒む。ロックの段階の拒否より後に回すと、
+        // 同じ誤りでもほかの品目の在庫しだいで理由が変わる
+        if requests.is_empty() || requests.iter().any(|request| request.quantity == 0) {
             return Err(InventoryError::InvalidQuantity.into());
         }
         if requests.len() > MAX_BATCH_ITEMS {
@@ -68,15 +73,22 @@ impl<U: InventoryUnitOfWork> InventoryCommands<U> {
                 max: MAX_BATCH_ITEMS,
             });
         }
+        for request in requests {
+            check_product(&request.product)?;
+        }
 
         let mut tx = self.unit_of_work.begin().await?;
         // spec/lock_order.qnt のとおり、商品の名前の順に先にロックを取る。
-        // 書かれた順に取ると、逆の順番で書いたリクエストと互いのロックを待ってデッドロックする
+        // 書かれた順に取ると、逆の順番で書いたリクエストと互いのロックを待ってデッドロックする。
+        // 行のない商品はここで拒否する。素通りすると取り置くときにロックを取り直し、
+        // その間に初めての入荷が行を作ると名前の順が崩れてデッドロックする
         let mut products: Vec<&str> = requests.iter().map(|r| r.product.as_str()).collect();
         products.sort_unstable();
         products.dedup();
         for product in products {
-            tx.acquire(product).await?;
+            if !tx.acquire(product).await? {
+                return Err(reject_unstocked(actor, requests, product).into());
+            }
         }
 
         let mut ids = Vec::with_capacity(requests.len());
@@ -123,6 +135,22 @@ async fn reserve_in(
         .reserve(&actor.id, &request.product, request.quantity, locked.now)?;
     tx.insert_reservation(&locked.inventory, id).await?;
     Ok(id)
+}
+
+/// 一度も入荷していない商品の取り置きを、在庫のない状態としてドメインに拒否させる。
+/// 拒否の理由 (数量の誤りか販売可能数の不足か) はドメインが決める
+fn reject_unstocked(
+    actor: &User,
+    requests: &[ReservationRequest],
+    product: &str,
+) -> InventoryError {
+    let request = requests
+        .iter()
+        .find(|request| request.product == product)
+        .expect("product comes from the requests");
+    Inventory::default()
+        .reserve(&actor.id, product, request.quantity, 0)
+        .expect_err("nothing can be reserved without stock")
 }
 
 /// 取り置きの商品の行をロックして読む。取り置きがなければ、持ち主の確認と同じ NotFound を返す

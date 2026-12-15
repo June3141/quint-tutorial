@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use axum::http::StatusCode;
 use serde_json::json;
 use sqlx::PgPool;
@@ -83,6 +85,34 @@ async fn empty_batch_is_bad_request(pool: PgPool) {
     assert_eq!(response["code"], "InvalidQuantity");
 }
 
+// 1 件ずつの取り置きと spec の reserve は、数量 0 を在庫不足より先に拒む。
+// まとめての取り置きも、ほかの品目の在庫によらず同じ理由で拒む
+#[sqlx::test]
+async fn zero_quantity_in_batch_is_bad_request_before_stock_checks(pool: PgPool) {
+    let app = app(pool).await;
+    send(
+        &app,
+        "POST",
+        "/products/banana/restock",
+        Some(json!({ "quantity": 1 })),
+    )
+    .await;
+
+    // apple は入荷したことがなく、名前の順で banana より先にロックする
+    let (status, response) = send(
+        &app,
+        "POST",
+        "/reservations/batch",
+        Some(json!({ "items": [
+            { "product": "banana", "quantity": 0 },
+            { "product": "apple", "quantity": 1 },
+        ] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{response}");
+    assert_eq!(response["code"], "InvalidQuantity");
+}
+
 // spec/lock_order.qnt と同じく、逆の順番で商品を書いたまとめての取り置きを同時に送る。
 // 書かれた順にロックを取ると互いを待って止まり、PostgreSQL がデッドロックとして片方を失敗させる
 #[sqlx::test]
@@ -151,4 +181,45 @@ async fn too_large_batch_is_bad_request(pool: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
+}
+
+// spec/lock_order.qnt の lockOrderSkipMissing のとおり、先のロックで行のない商品を素通りすると、
+// 取り置くときに取り直すロックで名前の順が崩れ、初めての入荷と重なるとデッドロックする。
+// 行のない商品は販売可能数 0 なので、先のロックの時点で拒否し、ほかの商品のロックを待たない
+#[sqlx::test]
+async fn batch_with_unstocked_product_is_rejected_before_waiting(pool: PgPool) {
+    let app = app(pool.clone()).await;
+    send(
+        &app,
+        "POST",
+        "/products/banana/restock",
+        Some(json!({ "quantity": 1 })),
+    )
+    .await;
+
+    // banana の行ロックを持ち続ける。apple は入荷したことがなく行がない
+    let mut holder = pool.begin().await.unwrap();
+    sqlx::query("SELECT stock FROM products WHERE id = 'banana' FOR NO KEY UPDATE")
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+
+    let response = tokio::time::timeout(
+        Duration::from_secs(3),
+        send(
+            &app,
+            "POST",
+            "/reservations/batch",
+            Some(json!({ "items": [
+                { "product": "banana", "quantity": 1 },
+                { "product": "apple", "quantity": 1 },
+            ] })),
+        ),
+    )
+    .await;
+    holder.rollback().await.unwrap();
+
+    let (status, body) = response.expect("the batch waited for the lock on banana");
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "AvailableShortage", "{body}");
 }

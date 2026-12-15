@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 use serde::de::IgnoredAny;
+use stock_reservation_domain::inventory::InventoryError;
 
 #[derive(Deserialize, Debug, PartialEq, Eq)]
 #[serde(tag = "tag")]
@@ -22,6 +23,22 @@ pub enum Outcome {
     AvailableShortage,
     StockLimitExceeded,
     Expired,
+}
+
+impl Outcome {
+    /// 操作の結果を spec の outcome にする。戻り値を捨てると、状態を変えない拒否どうし
+    /// (NotFound と NotReserved など) を区別できない
+    pub fn of<T>(result: &Result<T, InventoryError>) -> Self {
+        match result {
+            Ok(_) => Self::Ok,
+            Err(InventoryError::InvalidQuantity) => Self::InvalidQuantity,
+            Err(InventoryError::NotFound { .. }) => Self::NotFound,
+            Err(InventoryError::NotReserved { .. }) => Self::NotReserved,
+            Err(InventoryError::AvailableShortage { .. }) => Self::AvailableShortage,
+            Err(InventoryError::StockLimitExceeded { .. }) => Self::StockLimitExceeded,
+            Err(InventoryError::Expired { .. }) => Self::Expired,
+        }
+    }
 }
 
 #[derive(Deserialize, Debug, PartialEq, Eq)]

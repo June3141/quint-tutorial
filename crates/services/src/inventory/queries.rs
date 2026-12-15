@@ -73,6 +73,7 @@ impl<R: InventoryReader> InventoryQueries<R> {
 
     /// 入荷したことのない商品も在庫 0 として返す。spec が在庫のない商品を在庫 0 と扱うのに合わせる
     pub async fn product(&self, product: &str) -> Result<ProductStock, ServiceError> {
+        super::check_product(product)?;
         let snapshot = self.reader.product(product).await?;
 
         Ok(ProductStock {
@@ -97,7 +98,8 @@ impl<R: InventoryReader> InventoryQueries<R> {
         Ok(ReservationView::of(id, reservation, snapshot.now))
     }
 
-    /// 自分の取り置きを ID の順に返す。ID で区切るので、読む間に取り置きが増えても重複や抜けが出ない
+    /// 自分の取り置きを ID の順に返す。ID で区切るので、ページをめくる間に取り置きが増えても重複は出ない。
+    /// ID はロックの前に採番するので、コミットの順は ID の順と限らず、めくる間にできた取り置きは出ないことがある
     pub async fn reservations(
         &self,
         actor: &User,

@@ -113,6 +113,26 @@ async fn empty_user_id_is_bad_request(pool: PgPool) {
     assert_eq!(body["code"], "InvalidUserId");
 }
 
+// PostgreSQL の文字列は NUL 文字を持てない。DB に渡すと 500 になるので、入力の誤りとして先に拒む
+#[sqlx::test]
+async fn user_id_with_nul_is_bad_request(pool: PgPool) {
+    let app = app(pool).await;
+
+    for (method, uri, body) in [
+        ("POST", "/users", Some(json!({ "id": "dave\0" }))),
+        ("POST", "/users/dave%00/token", None),
+        ("DELETE", "/users/dave%00", None),
+    ] {
+        let (status, response) = send(&app, method, uri, body).await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "{method} {uri}: {response}"
+        );
+        assert_eq!(response["code"], "InvalidUserId", "{method} {uri}");
+    }
+}
+
 #[sqlx::test]
 async fn reissued_token_replaces_old_one(pool: PgPool) {
     let app = app(pool).await;
@@ -213,6 +233,138 @@ async fn admin_cannot_delete_self(pool: PgPool) {
     assert_eq!(body["code"], "CannotDeleteSelf");
     let (status, _) = send_as(&app, Some(ADMIN), "GET", "/products/apple", None).await;
     assert_eq!(status, StatusCode::OK);
+}
+
+// spec/admin_removal.qnt の adminRemovalUnguarded のとおり、2 人の管理者が互いを同時に消すと、
+// どちらも自分は消していないので通り、管理者が 0 人になる。0 人になると HTTP からは誰も登録できない
+#[sqlx::test]
+async fn admins_deleting_each_other_keep_one_admin(pool: PgPool) {
+    let app = app(pool.clone()).await;
+    let (_, body) = send(
+        &app,
+        "POST",
+        "/users",
+        Some(json!({ "id": "dave", "admin": true })),
+    )
+    .await;
+    let dave = body["token"]
+        .as_str()
+        .expect("token is a string")
+        .to_owned();
+
+    // 両方の削除を書く手前で待たせてから同時に進め、確かめてから書くまでの間に割り込ませる
+    let mut holder = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM users WHERE id IN ('admin', 'dave') FOR UPDATE")
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    let mut deletes = tokio::task::JoinSet::new();
+    for (token, target) in [(ADMIN.to_owned(), "dave"), (dave, "admin")] {
+        let app = app.clone();
+        deletes.spawn(async move {
+            send_as(
+                &app,
+                Some(&token),
+                "DELETE",
+                &format!("/users/{target}"),
+                None,
+            )
+            .await
+        });
+    }
+    wait_until_waiting_on_lock(&pool, 2).await;
+    holder.rollback().await.unwrap();
+
+    let mut statuses: Vec<_> = deletes
+        .join_all()
+        .await
+        .into_iter()
+        .map(|(status, body)| (status, body["code"].clone()))
+        .collect();
+    statuses.sort_by_key(|(status, _)| *status);
+    assert_eq!(
+        statuses,
+        [
+            (StatusCode::NO_CONTENT, json!(null)),
+            (StatusCode::CONFLICT, json!("LastAdmin")),
+        ]
+    );
+    let (admins,): (i64,) =
+        sqlx::query_as("SELECT count(*) FROM users WHERE admin AND deleted_at IS NULL")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(admins, 1);
+}
+
+// 取り置きを作るときの外部キーの確認は、持ち主の行に FOR KEY SHARE を取る。
+// 管理者の行のロックがこれとぶつかると、管理者の誰かが取り置きを作っている間はどの削除も待たされる
+#[sqlx::test]
+async fn delete_does_not_wait_for_admins_reservation(pool: PgPool) {
+    let app = app(pool.clone()).await;
+
+    // 取り置きを作っている途中の管理者のトランザクションと同じロックを持ち続ける
+    let mut holder = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM users WHERE id = 'admin' FOR KEY SHARE")
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+
+    let response = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        send(&app, "DELETE", "/users/alice", None),
+    )
+    .await;
+    holder.rollback().await.unwrap();
+
+    let (status, body) = response.expect("the delete waited for the admin's reservation");
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+}
+
+// 管理者の行のロックを持ったまま止まった取引があっても、削除は待ち続けない。
+// 待ち続けると接続を持ったままになり、接続が尽きると無関係な照会や認証まで止まる
+#[sqlx::test]
+async fn delete_waiting_too_long_for_admin_lock_is_service_unavailable(pool: PgPool) {
+    let app = app(pool.clone()).await;
+
+    let mut holder = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM users WHERE id = 'admin' FOR NO KEY UPDATE")
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+
+    let response = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        send(&app, "DELETE", "/users/alice", None),
+    )
+    .await;
+    holder.rollback().await.unwrap();
+
+    let (status, body) = response.expect("the delete kept waiting for the lock");
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(body["code"], "Busy", "{body}");
+}
+
+/// ロックを待っている文が count 個になるまで待つ。5 秒たっても揃わなければ失敗にする
+async fn wait_until_waiting_on_lock(pool: &PgPool, count: i64) {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let (waiting,): (i64,) = sqlx::query_as(
+            "SELECT count(*) FROM pg_stat_activity
+             WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        if waiting >= count {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "only {waiting} queries waited for a lock"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
 }
 
 async fn db_now(pool: &PgPool) -> i64 {

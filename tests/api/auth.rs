@@ -1,6 +1,8 @@
-use axum::http::StatusCode;
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
 use serde_json::json;
 use sqlx::PgPool;
+use tower::ServiceExt;
 
 use crate::client::{ALICE, BOB, PRODUCT, app, reserve_as, restock, send_as};
 
@@ -122,5 +124,27 @@ async fn others_finished_reservation_is_not_found(pool: PgPool) {
                 "after {action}: {method} {uri}"
             );
         }
+    }
+}
+
+// 認証方式の名前 Bearer は、HTTP の決まり (RFC 7235) で大文字と小文字を区別しない。
+// 区別すると、小文字で送るクライアントのリクエストが 401 になる
+#[sqlx::test]
+async fn bearer_scheme_is_case_insensitive(pool: PgPool) {
+    let app = app(pool).await;
+
+    for (authorization, expected) in [
+        (format!("bearer {ALICE}"), StatusCode::OK),
+        (format!("BEARER {ALICE}"), StatusCode::OK),
+        (format!("Basic {ALICE}"), StatusCode::UNAUTHORIZED),
+        (format!("Bearer{ALICE}"), StatusCode::UNAUTHORIZED),
+    ] {
+        let request = Request::builder()
+            .uri("/products/apple")
+            .header("authorization", &authorization)
+            .body(Body::empty())
+            .unwrap();
+        let status = app.clone().oneshot(request).await.unwrap().status();
+        assert_eq!(status, expected, "{authorization}");
     }
 }

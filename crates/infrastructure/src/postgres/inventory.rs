@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
-use super::unavailable;
+use super::{set_lock_timeout, unavailable};
 use stock_reservation_domain::inventory::{Inventory, Reservation, Status};
 use stock_reservation_domain::user::UserId;
 use stock_reservation_services::ports::{
@@ -27,7 +27,8 @@ impl InventoryUnitOfWork for PgInventoryUnitOfWork {
     type Tx = PgInventoryTx;
 
     async fn begin(&self) -> Result<PgInventoryTx, RepositoryError> {
-        let tx = self.pool.begin().await.map_err(unavailable)?;
+        let mut tx = self.pool.begin().await.map_err(unavailable)?;
+        set_lock_timeout(&mut tx).await?;
         Ok(PgInventoryTx { tx })
     }
 }
@@ -58,13 +59,12 @@ impl InventoryTx for PgInventoryTx {
         self.lock_with_next_id(product, target, 0).await
     }
 
-    /// 行がない商品はロックできないが、それでよい。取り置きは販売可能数 0 で拒否され、行を作るのは入荷だけなので
-    async fn acquire(&mut self, product: &str) -> Result<(), RepositoryError> {
-        sqlx::query_file_scalar!("sql/lock_product.sql", product)
+    async fn acquire(&mut self, product: &str) -> Result<bool, RepositoryError> {
+        let stock = sqlx::query_file_scalar!("sql/lock_product.sql", product)
             .fetch_optional(&mut *self.tx)
             .await
             .map_err(unavailable)?;
-        Ok(())
+        Ok(stock.is_some())
     }
 
     /// 取り置き用の `lock`。次の ID をシーケンスから取る。取り置きが拒否されても ID は戻らないので、ID は飛ぶことがある

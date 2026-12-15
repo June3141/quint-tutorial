@@ -122,3 +122,25 @@ async fn malformed_query_is_bad_request_with_json_body(pool: PgPool) {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(body["error"].is_string(), "{body}");
 }
+
+// ID は保存先の BIGINT に収まる。それより大きい after の後ろには何もないので、空のページを返す。
+// 先頭に戻ると、ページを順にめくるクライアントが同じページを読み直し続ける
+#[sqlx::test]
+async fn after_beyond_every_id_is_empty_page(pool: PgPool) {
+    let app = app(pool).await;
+    restock(&app, 1).await;
+    reserve_as(&app, ALICE, 1).await;
+
+    for after in [i64::MAX as u64, i64::MAX as u64 + 1, u64::MAX] {
+        let (status, body) = send_as(
+            &app,
+            Some(ALICE),
+            "GET",
+            &format!("/reservations?after={after}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{after}: {body}");
+        assert_eq!(body, json!({ "items": [], "next": null }), "{after}");
+    }
+}
