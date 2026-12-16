@@ -1,4 +1,4 @@
-//! サービスを PostgreSQL の保存先で spec/batch_reservation_test.qnt と照合する。
+//! サービスを PostgreSQL の保存先で spec と照合する。在庫は spec/batch_reservation_test.qnt、利用者は users.rs が見る。
 //! メモリ上の保存先の MBT が見ない、SQL の条件、型の変換、トランザクションの取り消しを照合する。
 //! 同時に走る操作は照合しない (spec の操作は 1 つずつ進む)。並行性は spec の並行性のモデルと API テストが見る
 use std::collections::BTreeMap;
@@ -18,6 +18,7 @@ use driver::{Backend, ServiceDriver};
 mod driver;
 #[path = "../../crates/domain/tests/mbt/spec.rs"]
 mod spec;
+mod users;
 
 /// MBT のためだけに作る DB。DATABASE_URL の DB は使わず、終わったら消す
 struct Postgres {
