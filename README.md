@@ -74,7 +74,7 @@ SQL を変えたら `task sqlx:prepare` を実行し、`.sqlx/` の変更もコ�
 ## API の使い方
 
 `/health` 以外の API は `Authorization: Bearer <トークン>` が必要です。
-API の振る舞いの規則は、在庫と取り置きは `spec/` の仕様に、利用者と認証を含む全体は `tests/api/` のテストに書いてあります。
+エンドポイントごとの振る舞いと拒否の一覧は [`docs/api.md`](docs/api.md) にあります。
 
 最初の管理者は `task admin:create -- <id>` で作ります。
 これは API の認証を通さず、DB に直接つないで管理者を作り、トークンを表示します。
@@ -93,8 +93,6 @@ curl -X POST localhost:3000/reservations -H "Authorization: Bearer $ALICE" \
 curl localhost:3000/products/apple -H "Authorization: Bearer $ALICE"
 curl localhost:3000/reservations -H "Authorization: Bearer $ALICE"
 ```
-
-ほかのエンドポイントは `crates/http/src/routes/` にあります。
 
 ## 構成
 
@@ -128,6 +126,7 @@ curl localhost:3000/reservations -H "Authorization: Bearer $ALICE"
 | `crates/http/` | axum による HTTP API。`routes/` に話題ごとのルーティング、`error.rs` に状態コードと本文 |
 | `src/` | 各層をつないで起動するサーバー |
 | `migrations/` | DB のテーブル定義 |
+| `docs/` | 開発者向けの説明。`api.md` は API の振る舞い |
 
 層は Cargo の workspace のクレートに分けてあります。
 依存の向きは `http` → `services` → `domain` と、`infrastructure` → `services` → `domain` です。
