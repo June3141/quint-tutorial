@@ -2,7 +2,7 @@
 WITH issued AS (
     SELECT
         replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '') AS token,
-        extract(epoch FROM clock_timestamp())::bigint + $2 AS expires_at
+        current_epoch() + $2 AS expires_at
 )
 UPDATE users
 SET token_hash = sha256(convert_to(issued.token, 'UTF8')),

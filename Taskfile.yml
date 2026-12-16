@@ -18,6 +18,8 @@ vars:
   ADMIN_REMOVAL_SPEC: spec/admin_removal_test.qnt
   READER_CLOCK_SPEC: spec/reader_clock_test.qnt
   BATCH_SPEC: spec/batch_reservation_test.qnt
+  USERS_SPEC: spec/users_test.qnt
+  USERS_INDUCTIVE_SPEC: spec/users_inductive.qnt
   BATCH_INDUCTIVE_SPEC: spec/batch_reservation_inductive.qnt
   INDUCTIVE_SPEC: spec/inventory_inductive.qnt
   OPERATIONS_INDUCTIVE_SPEC: spec/concurrent_operations_inductive.qnt
@@ -43,6 +45,8 @@ tasks:
       - quint typecheck {{.ADMIN_REMOVAL_SPEC}}
       - quint typecheck {{.READER_CLOCK_SPEC}}
       - quint typecheck {{.BATCH_SPEC}}
+      - quint typecheck {{.USERS_SPEC}}
+      - quint typecheck {{.USERS_INDUCTIVE_SPEC}}
       - quint typecheck {{.INDUCTIVE_SPEC}}
       - quint typecheck {{.BATCH_INDUCTIVE_SPEC}}
       - quint typecheck {{.OPERATIONS_INDUCTIVE_SPEC}}
@@ -65,6 +69,7 @@ tasks:
       - quint test {{.READER_CLOCK_SPEC}} --main=readerClockAfterSnapshot
       # import した在庫のテストを走らせ直さないよう、まとめての取り置きのテストだけを選ぶ
       - quint test {{.BATCH_SPEC}} --main=batchReservationTest --match='^batch.*Test$'
+      - quint test {{.USERS_SPEC}} --main=usersTest
 
   quint:run:
     desc: ランダムな操作列で invariant が破れないか探索する
@@ -110,6 +115,15 @@ tasks:
       - quint run {{.READER_CLOCK_SPEC}} --main=readerClockTest --max-steps=20 --observation=answeredExpired
       - quint run {{.READER_CLOCK_SPEC}} --main=readerClockAfterSnapshot --max-steps=20 --observation=phantom
       - quint run {{.BATCH_SPEC}} --main=batchReservationTest --step=batchStep --invariant=batchKeepsInventoryInvariants --max-steps=30
+      - quint run {{.USERS_SPEC}} --main=usersTest --max-steps=30
+      - for:
+          - someoneDeleted
+          - expiredTokenRejected
+          - rejectedAsForbidden
+          - rejectedAsAlreadyExists
+          - rejectedAsNotFound
+          - rejectedAsCannotDeleteSelf
+        cmd: quint run {{.USERS_SPEC}} --main=usersTest --max-steps=30 --observation={{.ITEM}}
 
   # Apalache で網羅的に検査する。数分かかるので task ci には入れず、リリース前の CI で流す。
   # 在庫の spec は手数を区切ると 6 手で約 2 分半、8 手で 3 時間以上かかるので、帰納法で確かめる。
@@ -125,6 +139,7 @@ tasks:
       - task: quint:verify:lock-order
       - task: quint:verify:clocks
       - task: quint:verify:admin
+      - task: quint:verify:users
 
   quint:verify:inventory:
     desc: Apalache で在庫の invariant を帰納法で確かめる
@@ -192,6 +207,14 @@ tasks:
         vars: { ARGS: '{{.ADMIN_REMOVAL_SPEC}} --main=adminRemovalUnguarded {{.APALACHE}} --max-steps=10' }
       - task: quint:verify:observe
         vars: { ARGS: '{{.ADMIN_REMOVAL_SPEC}} --main=adminRemovalUnlockedCount {{.APALACHE}} --max-steps=10' }
+
+  quint:verify:users:
+    desc: Apalache で利用者の invariant を帰納法で確かめる
+    vars:
+      APALACHE: --apalache-config=spec/apalache.json
+    cmds:
+      - quint verify {{.USERS_INDUCTIVE_SPEC}} --main=usersInductive {{.APALACHE}} --max-steps=0 --invariant=IndInv
+      - quint verify {{.USERS_INDUCTIVE_SPEC}} --main=usersInductive {{.APALACHE}} --init=AnyIndInvState --max-steps=1 --invariant=IndInv
 
   # quint verify --search-observations は、observation に届かなくても成功で終わる。
   # 届かないと、正しい版の invariant は何も検査しておらず、誤りを入れた版は誤りを示せていないので、失敗にする
