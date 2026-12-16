@@ -1,7 +1,7 @@
 # API の仕様
 
 API の振る舞いを、開発者向けにまとめたものです。
-規則を決めているのは在庫と取り置きは [`spec/`](../spec/) の仕様、全体は [`tests/api/`](../tests/api/) のテストです。
+規則を決めているのは [`spec/`](../spec/) の仕様と [`tests/api/`](../tests/api/) のテストです。
 このページと食い違ったら、仕様とテストが正しいので、このページを直します。
 
 - [共通](#共通)
@@ -21,6 +21,7 @@ API の振る舞いを、開発者向けにまとめたものです。
 トークンは発行から 90 日で切れます。
 サーバーはトークンを平文では保存せず、SHA-256 だけを持ちます。
 
+仕様: [`spec/users.qnt`](../spec/users.qnt)
 テスト: [`tests/api/auth.rs`](../tests/api/auth.rs)
 
 ### 拒否の本文
@@ -38,6 +39,7 @@ API の振る舞いを、開発者向けにまとめたものです。
 
 ## 利用者
 
+仕様: [`spec/users.qnt`](../spec/users.qnt)
 テスト: [`tests/api/users.rs`](../tests/api/users.rs)、[`tests/api/bootstrap.rs`](../tests/api/bootstrap.rs)
 
 ### 最初の管理者
