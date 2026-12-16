@@ -3,7 +3,9 @@ use serde_json::json;
 use sqlx::PgPool;
 use stock_reservation_api::domain::user::TOKEN_TTL;
 
-use crate::client::{ADMIN, ALICE, BOB, app, reserve_as, restock, send, send_as};
+use crate::client::{
+    ADMIN, ALICE, BOB, app, reserve_as, restock, send, send_as, wait_until_blocked_on_lock, warm_up,
+};
 
 #[sqlx::test]
 async fn admin_registers_user_with_issued_token(pool: PgPool) {
@@ -197,6 +199,109 @@ async fn deleted_user_cannot_authenticate(pool: PgPool) {
     );
     let (status, body) = send(&app, "DELETE", "/users/alice", None).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+}
+
+async fn statuses(pool: &PgPool) -> Vec<(i64, String)> {
+    sqlx::query_as("SELECT id, status FROM reservations WHERE owner = 'alice' ORDER BY id")
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
+// 削除した人は認証できず、自分の取り置きを取り消せない。残すと期限まで在庫を押さえ続ける。
+// 確定済みは在庫から引いてあるので、取り消すと在庫の総数が合わなくなる。
+// 期限切れはもう販売可能数に戻っていて、取り消しの規則でも取り消せない
+#[sqlx::test]
+async fn delete_cancels_reserved_and_keeps_confirmed(pool: PgPool) {
+    let app = app(pool.clone()).await;
+    restock(&app, 5).await;
+    let confirmed = reserve_as(&app, ALICE, 2).await;
+    let (status, body) = send_as(
+        &app,
+        Some(ALICE),
+        "POST",
+        &format!("/reservations/{confirmed}/confirm"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let reserved = reserve_as(&app, ALICE, 1).await;
+    let expired = reserve_as(&app, ALICE, 1).await;
+    sqlx::query("UPDATE reservations SET expires_at = 0 WHERE id = $1")
+        .bind(expired as i64)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let (status, body) = send(&app, "DELETE", "/users/alice", None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+
+    assert_eq!(
+        statuses(&pool).await,
+        vec![
+            (confirmed as i64, "confirmed".to_owned()),
+            (reserved as i64, "cancelled".to_owned()),
+            (expired as i64, "reserved".to_owned()),
+        ]
+    );
+    let (_, body) = send(&app, "GET", "/products/apple", None).await;
+    assert_eq!(body, json!({ "stock": 3, "available": 3 }));
+}
+
+// spec/user_deletion.qnt の userDeletionUnchecked のとおり、認証を済ませた取り置きが削除の後に書かれると、
+// 取り消されずに残る。どちらが先に書いても、削除された人の取り置き中の取り置きは残らない
+#[sqlx::test]
+async fn reservation_in_flight_during_delete_does_not_stay_reserved(pool: PgPool) {
+    warm_up(&pool).await;
+    let app = app(pool.clone()).await;
+    restock(&app, 1).await;
+
+    // 認証を済ませた取り置きを、商品のロックで書く前に止める
+    let mut holder = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM products WHERE id = 'apple' FOR NO KEY UPDATE")
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    let reserve = tokio::spawn({
+        let app = app.clone();
+        async move {
+            send_as(
+                &app,
+                Some(ALICE),
+                "POST",
+                "/reservations",
+                Some(json!({ "product": "apple", "quantity": 1 })),
+            )
+            .await
+        }
+    });
+    wait_until_blocked_on_lock(&pool, "products").await;
+
+    let delete = tokio::spawn({
+        let app = app.clone();
+        async move { send(&app, "DELETE", "/users/alice", None).await }
+    });
+    // 削除が利用者の行のロックで待つ実装もあるので、終わるのを待たずに少し進める
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    holder.rollback().await.unwrap();
+
+    let (status, body) = delete.await.unwrap();
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (status, body) = reserve.await.unwrap();
+    assert!(
+        status == StatusCode::CREATED || status == StatusCode::UNAUTHORIZED,
+        "{status} {body}"
+    );
+    assert!(
+        statuses(&pool)
+            .await
+            .iter()
+            .all(|(_, status)| status != "reserved"),
+        "{:?}",
+        statuses(&pool).await
+    );
+    let (_, body) = send(&app, "GET", "/products/apple", None).await;
+    assert_eq!(body, json!({ "stock": 1, "available": 1 }));
 }
 
 // 同じ ID で登録し直せると、新しい人が前の人の取り置きを確定・取り消しできてしまう
