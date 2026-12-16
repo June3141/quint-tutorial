@@ -16,6 +16,7 @@ use driver::{Backend, ServiceApi, ServiceDriver};
 
 #[path = "../../crates/services/tests/services/mbt_driver.rs"]
 mod driver;
+mod http;
 #[path = "../../crates/domain/tests/mbt/spec.rs"]
 mod spec;
 mod users;
@@ -107,15 +108,16 @@ impl Drop for Postgres {
 }
 
 impl Backend for Postgres {
-    // 取り置きの持ち主は利用者の行を参照するので、spec の USERS を入れておく
+    // 取り置きの持ち主は利用者の行を参照するので、spec の USERS を入れておく。
+    // HTTP 越しの照合のため管理者も入れ、トークンは ID と同じ文字列にして期限で切れないようにする
     async fn reset(&mut self) -> anyhow::Result<()> {
         self.now.store(0, Ordering::SeqCst);
         sqlx::raw_sql(
             "TRUNCATE reservations, products, users;
              ALTER SEQUENCE reservation_ids RESTART;
              INSERT INTO users (id, token_hash, admin, token_expires_at)
-             SELECT id, sha256(convert_to(id, 'UTF8')), false, 0
-             FROM unnest(ARRAY['alice', 'bob']) AS id;",
+             SELECT id, sha256(convert_to(id, 'UTF8')), id = 'admin', 9223372036854775807
+             FROM unnest(ARRAY['admin', 'alice', 'bob']) AS id;",
         )
         .execute(&self.pool)
         .await?;

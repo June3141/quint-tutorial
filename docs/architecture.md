@@ -56,6 +56,6 @@ PostgreSQL の実装をつなぐのは、サーバーの `src/lib.rs` の `app` 
 | `crates/domain/tests/mbt/` | ドメインを spec と照合する MBT |
 | `crates/services/tests/` | サービスを、メモリ上の保存先で DB なしに確かめる。`services/mbt.rs` はまとめての取り置きを含む操作を spec と照合する MBT |
 | `tests/api/` | HTTP 越しの API テスト |
-| `tests/mbt_postgres/` | 在庫と利用者のサービスを PostgreSQL の保存先で spec と照合する MBT。SQL の条件、型の変換、トークンの照合と期限を見る |
+| `tests/mbt_postgres/` | 在庫と利用者の操作を PostgreSQL の保存先で spec と照合する MBT。SQL の条件、型の変換、トークンの照合と期限を見る。`http.rs` は同じ照合を HTTP 越しに行い、状態コードと `code` の対応、Bearer、本文と応答の形を見る |
 
 `tests/mbt_postgres/` は `DATABASE_URL` のサーバーに使い捨ての DB を作り、終わったら消します。
