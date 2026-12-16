@@ -1,4 +1,5 @@
-//! サービスを spec/batch_reservation_test.qnt と照合するドライバー。保存先は `Backend` で差し替える。
+//! 在庫の操作を spec/batch_reservation_test.qnt と照合するドライバー。
+//! 保存先は `Backend`、操作の呼び方 (サービスを直接か、HTTP 越しか) は `Api` で差し替える。
 //! サービスのテスト (メモリ上の保存先) と、ルートの PostgreSQL の MBT が `#[path]` で共有する。
 //! 共有する側は、spec の状態の型を `spec` モジュールとして先に置く
 use std::collections::BTreeMap;
@@ -19,11 +20,6 @@ use super::spec;
 
 /// spec の操作を受ける保存先。状態はコミット済みのものだけを返す
 pub trait Backend: Sized {
-    type UnitOfWork: InventoryUnitOfWork;
-    type Reader: InventoryReader;
-
-    fn unit_of_work(&self) -> Self::UnitOfWork;
-    fn reader(&self) -> Self::Reader;
     /// spec の init と同じ、何もない状態に戻す
     fn reset(&mut self) -> impl Future<Output = anyhow::Result<()>>;
     /// 保存先が期限の判定に使う時刻を進める
@@ -32,6 +28,126 @@ pub trait Backend: Sized {
     fn committed(
         &self,
     ) -> impl Future<Output = anyhow::Result<(BTreeMap<String, u64>, BTreeMap<u64, Reservation>)>>;
+}
+
+/// spec の Outcome か、照合を止める失敗 (spec にない拒否や保存先の失敗) かを分ける。
+/// 外側の Err は照合を止め、内側の Err は spec の拒否として比べる
+pub type Answer<T> = Result<std::result::Result<T, spec::Outcome>>;
+
+/// 一覧の 1 件。ID、商品、数量、照会した時点の状態
+pub type Listed = (u64, String, u64, ReservationState);
+
+/// spec の操作と照会の呼び方。入荷は管理者が、それ以外は user が行う
+pub trait Api {
+    fn restock(&self, product: &str, quantity: u64) -> impl Future<Output = Answer<()>>;
+    fn reserve(
+        &self,
+        user: &str,
+        product: &str,
+        quantity: u64,
+    ) -> impl Future<Output = Answer<u64>>;
+    fn reserve_batch(
+        &self,
+        user: &str,
+        items: &[(String, u64)],
+    ) -> impl Future<Output = Answer<Vec<u64>>>;
+    fn confirm(&self, user: &str, id: u64) -> impl Future<Output = Answer<()>>;
+    fn cancel(&self, user: &str, id: u64) -> impl Future<Output = Answer<()>>;
+    /// 在庫数と販売可能数
+    fn product(&self, product: &str) -> impl Future<Output = Result<(u64, u64)>>;
+    /// 自分の取り置きの 1 ページと、続きを読むときの after
+    fn reservations(
+        &self,
+        user: &str,
+        after: Option<u64>,
+        limit: usize,
+    ) -> impl Future<Output = Result<(Vec<Listed>, Option<u64>)>>;
+}
+
+/// サービスを直接呼ぶ。spec の Outcome にない拒否 (権限など) は照合を止める
+pub struct ServiceApi<U, R> {
+    commands: InventoryCommands<U>,
+    queries: InventoryQueries<R>,
+}
+
+impl<U: InventoryUnitOfWork, R: InventoryReader> ServiceApi<U, R> {
+    pub fn new(unit_of_work: U, reader: R) -> Self {
+        Self {
+            commands: InventoryCommands::new(unit_of_work),
+            queries: InventoryQueries::new(reader),
+        }
+    }
+}
+
+fn answer<T>(result: std::result::Result<T, ServiceError>) -> Answer<T> {
+    match result {
+        Ok(value) => Ok(Ok(value)),
+        Err(ServiceError::Inventory(error)) => Ok(Err(spec::Outcome::of::<()>(&Err(error)))),
+        Err(other) => anyhow::bail!("not an outcome of the spec: {other:?}"),
+    }
+}
+
+fn requests(items: &[(String, u64)]) -> Vec<ReservationRequest> {
+    items
+        .iter()
+        .map(|(product, quantity)| ReservationRequest {
+            product: product.clone(),
+            quantity: *quantity,
+        })
+        .collect()
+}
+
+impl<U: InventoryUnitOfWork, R: InventoryReader> Api for ServiceApi<U, R> {
+    async fn restock(&self, product: &str, quantity: u64) -> Answer<()> {
+        answer(self.commands.restock(&admin(), product, quantity).await)
+    }
+
+    async fn reserve(&self, user: &str, product: &str, quantity: u64) -> Answer<u64> {
+        let request = ReservationRequest {
+            product: product.to_owned(),
+            quantity,
+        };
+        answer(self.commands.reserve(&member(user), &request).await)
+    }
+
+    async fn reserve_batch(&self, user: &str, items: &[(String, u64)]) -> Answer<Vec<u64>> {
+        answer(
+            self.commands
+                .reserve_batch(&member(user), &requests(items))
+                .await,
+        )
+    }
+
+    async fn confirm(&self, user: &str, id: u64) -> Answer<()> {
+        answer(self.commands.confirm(&member(user), id).await)
+    }
+
+    async fn cancel(&self, user: &str, id: u64) -> Answer<()> {
+        answer(self.commands.cancel(&member(user), id).await)
+    }
+
+    async fn product(&self, product: &str) -> Result<(u64, u64)> {
+        let got = self.queries.product(product).await?;
+        Ok((got.stock, got.available))
+    }
+
+    async fn reservations(
+        &self,
+        user: &str,
+        after: Option<u64>,
+        limit: usize,
+    ) -> Result<(Vec<Listed>, Option<u64>)> {
+        let page = self
+            .queries
+            .reservations(&member(user), after, Some(limit))
+            .await?;
+        let items = page
+            .items
+            .into_iter()
+            .map(|v| (v.id, v.product, v.quantity, v.state))
+            .collect();
+        Ok((items, page.next))
+    }
 }
 
 /// spec の ID 0, 1, 2, ... に当たる保存先の ID。PostgreSQL は拒否された取り置きでもシーケンスを進めるので、
@@ -65,11 +181,10 @@ pub struct Item {
     quantity: u64,
 }
 
-pub struct ServiceDriver<B: Backend> {
+pub struct ServiceDriver<B, A> {
     runtime: Runtime,
     backend: B,
-    commands: InventoryCommands<B::UnitOfWork>,
-    queries: InventoryQueries<B::Reader>,
+    api: A,
     ids: Ids,
     outcome: spec::Outcome,
     now: u64,
@@ -77,16 +192,15 @@ pub struct ServiceDriver<B: Backend> {
     committed: (BTreeMap<String, u64>, BTreeMap<u64, Reservation>),
 }
 
-impl<B: Backend> ServiceDriver<B> {
-    pub fn new(connect: impl Future<Output = B>) -> Self {
+impl<B: Backend, A: Api> ServiceDriver<B, A> {
+    pub fn new(connect: impl Future<Output = B>, api: impl FnOnce(&B) -> A) -> Self {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .expect("runtime");
         let backend = runtime.block_on(connect);
         Self {
-            commands: InventoryCommands::new(backend.unit_of_work()),
-            queries: InventoryQueries::new(backend.reader()),
+            api: api(&backend),
             runtime,
             backend,
             ids: Ids::default(),
@@ -96,12 +210,10 @@ impl<B: Backend> ServiceDriver<B> {
         }
     }
 
-    /// spec の Outcome にない失敗 (権限や保存先の失敗) は、照合できない状態なので止める
-    fn record<T>(&mut self, result: std::result::Result<T, ServiceError>) -> Result<Option<T>> {
-        let (outcome, value) = match result {
+    fn record<T>(&mut self, answer: Answer<T>) -> Result<Option<T>> {
+        let (outcome, value) = match answer? {
             Ok(value) => (spec::Outcome::Ok, Some(value)),
-            Err(ServiceError::Inventory(error)) => (spec::Outcome::of::<()>(&Err(error)), None),
-            Err(other) => anyhow::bail!("not an outcome of the spec: {other:?}"),
+            Err(outcome) => (outcome, None),
         };
         self.outcome = outcome;
         Ok(value)
@@ -128,9 +240,9 @@ impl<B: Backend> ServiceDriver<B> {
                 .map(|r| r.quantity)
                 .sum();
             let expected = stock.get(product).copied().unwrap_or(0);
-            let got = self.queries.product(product).await?;
+            let got = self.api.product(product).await?;
             anyhow::ensure!(
-                (got.stock, got.available) == (expected, expected - held),
+                got == (expected, expected - held),
                 "product {product}: queried {got:?}, committed stock {expected} with {held} held"
             );
         }
@@ -153,16 +265,9 @@ impl<B: Backend> ServiceDriver<B> {
             let mut got = Vec::new();
             let mut after = None;
             loop {
-                let page = self
-                    .queries
-                    .reservations(&member(user.to_owned()), after, Some(2))
-                    .await?;
-                got.extend(
-                    page.items
-                        .into_iter()
-                        .map(|v| (v.id, v.product, v.quantity, v.state)),
-                );
-                match page.next {
+                let (items, next) = self.api.reservations(user, after, 2).await?;
+                got.extend(items);
+                match next {
                     Some(next) => after = Some(next),
                     None => break,
                 }
@@ -187,9 +292,9 @@ fn admin() -> User {
     }
 }
 
-fn member(id: String) -> User {
+fn member(id: &str) -> User {
     User {
-        id: UserId::restore(id),
+        id: UserId::restore(id.to_owned()),
         role: Role::Member,
     }
 }
@@ -204,8 +309,8 @@ impl From<Status> for spec::Status {
     }
 }
 
-impl<B: Backend> State<ServiceDriver<B>> for spec::Inventory {
-    fn from_driver(driver: &ServiceDriver<B>) -> Result<Self> {
+impl<B: Backend, A: Api> State<ServiceDriver<B, A>> for spec::Inventory {
+    fn from_driver(driver: &ServiceDriver<B, A>) -> Result<Self> {
         let (stock, reservations) = driver.committed.clone();
         let reservations = reservations
             .into_iter()
@@ -236,7 +341,7 @@ impl<B: Backend> State<ServiceDriver<B>> for spec::Inventory {
     }
 }
 
-impl<B: Backend> Driver for ServiceDriver<B> {
+impl<B: Backend, A: Api> Driver for ServiceDriver<B, A> {
     type State = spec::Inventory;
 
     fn step(&mut self, step: &Step) -> Result {
@@ -245,7 +350,7 @@ impl<B: Backend> Driver for ServiceDriver<B> {
     }
 }
 
-impl<B: Backend> ServiceDriver<B> {
+impl<B: Backend, A: Api> ServiceDriver<B, A> {
     fn apply(&mut self, step: &Step) -> Result {
         switch!(step {
             init => {
@@ -255,36 +360,35 @@ impl<B: Backend> ServiceDriver<B> {
                 self.now = 0;
             },
             doRestock(product: String, quantity: u64) => {
-                let result = self.runtime.block_on(self.commands.restock(&admin(), &product, quantity));
-                self.record(result)?;
+                let answer = self.runtime.block_on(self.api.restock(&product, quantity));
+                self.record(answer)?;
             },
             doReserve(user: String, product: String, quantity: u64) => {
-                let request = ReservationRequest { product, quantity };
-                let result = self.runtime.block_on(self.commands.reserve(&member(user), &request));
-                if let Some(id) = self.record(result)? {
+                let answer = self.runtime.block_on(self.api.reserve(&user, &product, quantity));
+                if let Some(id) = self.record(answer)? {
                     self.ids.0.push(id);
                 }
             },
             doReserveBatch(user: String, n: usize, a: Item, b: Item, c: Item) => {
-                let requests: Vec<ReservationRequest> = [a, b, c]
+                let items: Vec<(String, u64)> = [a, b, c]
                     .into_iter()
                     .take(n)
-                    .map(|item| ReservationRequest { product: item.product, quantity: item.quantity })
+                    .map(|item| (item.product, item.quantity))
                     .collect();
-                let result = self.runtime.block_on(self.commands.reserve_batch(&member(user), &requests));
-                if let Some(ids) = self.record(result)? {
+                let answer = self.runtime.block_on(self.api.reserve_batch(&user, &items));
+                if let Some(ids) = self.record(answer)? {
                     self.ids.0.extend(ids);
                 }
             },
             doConfirm(user: String, id: u64) => {
                 let id = self.ids.to_backend(id);
-                let result = self.runtime.block_on(self.commands.confirm(&member(user), id));
-                self.record(result)?;
+                let answer = self.runtime.block_on(self.api.confirm(&user, id));
+                self.record(answer)?;
             },
             doCancel(user: String, id: u64) => {
                 let id = self.ids.to_backend(id);
-                let result = self.runtime.block_on(self.commands.cancel(&member(user), id));
-                self.record(result)?;
+                let answer = self.runtime.block_on(self.api.cancel(&user, id));
+                self.record(answer)?;
             },
             doTick(seconds: u64) => {
                 self.runtime.block_on(self.backend.advance(seconds))?;

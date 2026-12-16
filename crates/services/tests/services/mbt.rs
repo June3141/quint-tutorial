@@ -5,7 +5,7 @@ use quint_connect::quint_run;
 use stock_reservation_domain::inventory::Reservation;
 
 use crate::fake::FakeInventory;
-use driver::{Backend, ServiceDriver};
+use driver::{Backend, ServiceApi, ServiceDriver};
 
 // spec の状態の型はドメインの MBT と同じものを使う。別に持つと、spec に足した変数を片方だけ受け損ねる
 #[path = "mbt_driver.rs"]
@@ -17,17 +17,6 @@ mod spec;
 struct Fake(FakeInventory);
 
 impl Backend for Fake {
-    type UnitOfWork = FakeInventory;
-    type Reader = FakeInventory;
-
-    fn unit_of_work(&self) -> FakeInventory {
-        self.0.clone()
-    }
-
-    fn reader(&self) -> FakeInventory {
-        self.0.clone()
-    }
-
     async fn reset(&mut self) -> anyhow::Result<()> {
         self.0.reset();
         Ok(())
@@ -52,5 +41,7 @@ impl Backend for Fake {
     max_samples = 400
 )]
 fn simulation() -> impl Driver {
-    ServiceDriver::new(async { Fake::default() })
+    ServiceDriver::new(async { Fake::default() }, |fake| {
+        ServiceApi::new(fake.0.clone(), fake.0.clone())
+    })
 }
