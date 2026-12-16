@@ -14,8 +14,35 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verify:
+  # 検査のまとまりを Taskfile の quint:verify: で始まる task から拾う。
+  # matrix に手で並べると、Taskfile に足したまとまりが CI から黙って抜ける
+  groups:
     runs-on: ubuntu-latest
+    outputs:
+      tasks: ${{ steps.list.outputs.tasks }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
+        with:
+          version: 3.55.0
+          checksum: 82ed42072d958476ee5da1619366bcc6bff06cc567eb1403e83be3b03a21dd03
+
+      - id: list
+        run: |
+          set -euo pipefail
+          tasks=$(task --list-all --json | jq -c '[.tasks[].name | select(startswith("quint:verify:"))]')
+          test "$tasks" != "[]"
+          echo "tasks=$tasks" >> "$GITHUB_OUTPUT"
+
+  # Apalache のサーバーは 1 つで、同じ環境で検査を同時に流すと接続が切れるので、まとまりごとに job を分ける
+  verify:
+    needs: groups
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        task: ${{ fromJSON(needs.groups.outputs.tasks) }}
     env:
       QUINT_VERSION: 0.35.0
       # quint の版を変えたら、quint の dist/src/apalache.js の DEFAULT_APALACHE_VERSION_TAG に合わせて、
@@ -23,6 +50,11 @@ jobs:
       #   curl -sLo /tmp/a.tgz https://github.com/apalache-mc/apalache/releases/download/v<VERSION>/apalache.tgz && shasum -a 256 /tmp/a.tgz
       APALACHE_VERSION: 0.62.4
       APALACHE_SHA256: 8ac8488422c30d552735bae11b92a2d014d8e02e8608702acc08f9a2d8a9abb2
+      # observation の探索は quint の Rust の評価器を使う。quint の版を変えたら、quint の
+      # dist/src/rust/binaryManager.js の QUINT_EVALUATOR_VERSION に合わせて、下の版とハッシュも更新する。ハッシュの再計算:
+      #   curl -sLo /tmp/e.tgz https://github.com/quint-co/quint/releases/download/evaluator/<VERSION>/quint_evaluator-x86_64-unknown-linux-gnu.tar.gz && shasum -a 256 /tmp/e.tgz
+      QUINT_EVALUATOR_VERSION: v0.8.0
+      QUINT_EVALUATOR_SHA256: 774020b648a887f511d040fd564a8223c62a996b80f8dc50ea24d8630235be51
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -46,15 +78,30 @@ jobs:
           url="https://github.com/apalache-mc/apalache/releases/download/v${APALACHE_VERSION}/apalache.tgz"
           tmp="$(mktemp -d)"
           trap 'rm -rf "$tmp"' EXIT
-          curl -sSLo "$tmp/apalache.tgz" "$url"
+          curl -sSLo "$tmp/apalache.tgz" --retry 5 --retry-all-errors "$url"
           echo "${APALACHE_SHA256}  $tmp/apalache.tgz" | sha256sum -c -
           dir="$HOME/.quint/apalache-dist-${APALACHE_VERSION}"
           mkdir -p "$dir"
           tar -xzf "$tmp/apalache.tgz" -C "$dir"
+
+      # quint は評価器がなければ、認証なしの GitHub API で取りに行く。並列の job が同時に取りに行くと
+      # レート制限で落ちるので、API を使わないダウンロードで先に置いておく
+      - name: Install Quint evaluator
+        run: |
+          set -euo pipefail
+          url="https://github.com/quint-co/quint/releases/download/evaluator/${QUINT_EVALUATOR_VERSION}/quint_evaluator-x86_64-unknown-linux-gnu.tar.gz"
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          curl -sSLo "$tmp/evaluator.tgz" --retry 5 --retry-all-errors "$url"
+          echo "${QUINT_EVALUATOR_SHA256}  $tmp/evaluator.tgz" | sha256sum -c -
+          dir="$HOME/.quint/rust-evaluator-${QUINT_EVALUATOR_VERSION}"
+          mkdir -p "$dir"
+          tar -xzf "$tmp/evaluator.tgz" -C "$dir"
+          chmod +x "$dir/quint_evaluator"
 
       - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
         with:
           version: 3.55.0
           checksum: 82ed42072d958476ee5da1619366bcc6bff06cc567eb1403e83be3b03a21dd03
 
-      - run: task quint:verify
+      - run: task ${{ matrix.task }}
