@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- 今の時刻 (UNIX 時刻の秒)。読み方は current_epoch() に集める\nSELECT current_epoch() AS \"now!\"\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "now!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "5ab9f7b9f1ae1082f3411731ca58375e6fc08809c8b55b84ac385c0123a53eba"
+}

@@ -3,7 +3,7 @@
 WITH issued AS (
     SELECT
         replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '') AS token,
-        extract(epoch FROM clock_timestamp())::bigint + $3 AS expires_at
+        current_epoch() + $3 AS expires_at
 )
 INSERT INTO users (id, token_hash, admin, token_expires_at)
 SELECT $1, sha256(convert_to(token, 'UTF8')), $2, expires_at
