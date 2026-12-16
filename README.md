@@ -73,85 +73,28 @@ SQL を変えたら `task sqlx:prepare` を実行し、`.sqlx/` の変更もコ�
 
 ## API の使い方
 
-### 認証
-
 `/health` 以外の API は `Authorization: Bearer <トークン>` が必要です。
-トークンは平文では保存せず、SHA-256 だけを持ちます。
-トークンは発行から 90 日で切れ、応答の `expires_at` が期限 (UNIX 時刻の秒) です。
+API の振る舞いの規則は、在庫と取り置きは `spec/` の仕様に、利用者と認証を含む全体は `tests/api/` のテストに書いてあります。
 
-### 利用者の管理
-
-最初の管理者だけは `task admin:create -- <id>` で作ります。
-これは API の認証を通さず、DB に直接つないで管理者を作るコマンドです。
-表示されたトークンを控えておきます。
+最初の管理者は `task admin:create -- <id>` で作ります。
+これは API の認証を通さず、DB に直接つないで管理者を作り、トークンを表示します。
+コンテナで動かしているなら、`docker compose --profile app run --rm app create-admin <id>` でも作れます。
+それ以降の利用者は、管理者が `POST /users` で登録します。
 
 ```bash
 ADMIN=$(task admin:create -- admin | sed -n 's/^token: //p')
-```
-
-コンテナで動かしているなら、`docker compose --profile app run --rm app create-admin admin` でも作れます。
-
-それ以降の利用者は、管理者が `POST /users` で登録します。
-返ってきたトークンは、その応答でしか見られません。
-管理者として登録するなら、本文に `"admin": true` を足します。
-
-```bash
 ALICE=$(curl -s -X POST localhost:3000/users -H "Authorization: Bearer $ADMIN" \
   -H 'Content-Type: application/json' -d '{"id": "alice"}' | jq -r .token)
-```
 
-トークンを失くしたり、漏れたり、期限が切れたりしたら、`POST /users/{id}/token` で再発行します。
-本人か管理者が呼べ、古いトークンはその時点で使えなくなります。
-
-管理者は `DELETE /users/{id}` で利用者を削除できます。
-自分自身と、最後の管理者は削除できません。
-削除した利用者は認証できず、同じ ID では登録し直せません。
-その人の取り置きは残り、期限が来れば販売可能数に戻ります。
-
-### 在庫と取り置き
-
-ここからの例は、上で作った `$ADMIN` と `$ALICE` のトークンを使います。
-
-入荷は管理者だけができます。
-
-```bash
 curl -X POST localhost:3000/products/apple/restock -H "Authorization: Bearer $ADMIN" \
   -H 'Content-Type: application/json' -d '{"quantity": 3}'
-curl -X POST localhost:3000/products/banana/restock -H "Authorization: Bearer $ADMIN" \
-  -H 'Content-Type: application/json' -d '{"quantity": 3}'
-```
-
-在庫数と販売可能数は、管理者でなくても照会できます。
-
-```bash
-curl localhost:3000/products/apple -H "Authorization: Bearer $ALICE"
-```
-
-取り置きは、作った本人だけが照会・確定・取り消しできます。
-取り置きは作ってから 900 秒で期限切れになり、販売可能数に戻ります。
-期限切れの取り置きは、確定も取り消しもできません。
-
-```bash
 curl -X POST localhost:3000/reservations -H "Authorization: Bearer $ALICE" \
   -H 'Content-Type: application/json' -d '{"product": "apple", "quantity": 1}'
+curl localhost:3000/products/apple -H "Authorization: Bearer $ALICE"
+curl localhost:3000/reservations -H "Authorization: Bearer $ALICE"
 ```
 
-複数の商品をまとめて取り置けます。
-全部成功するか、全部取り消すかのどちらかです。
-
-```bash
-curl -X POST localhost:3000/reservations/batch -H "Authorization: Bearer $ALICE" \
-  -H 'Content-Type: application/json' \
-  -d '{"items": [{"product": "apple", "quantity": 1}, {"product": "banana", "quantity": 2}]}'
-```
-
-自分の取り置きは、ID の順に一覧できます。
-`limit` は 1 から 100 で、既定は 50 です。
-応答の `next` が `null` でなければ、`?after=<next>` で続きを読みます。
-
-```bash
-curl 'localhost:3000/reservations?limit=20' -H "Authorization: Bearer $ALICE"
-```
+ほかのエンドポイントは `crates/http/src/routes/` にあります。
 
 ## 構成
 
