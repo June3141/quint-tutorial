@@ -196,7 +196,7 @@ impl Api for HttpApi {
 }
 
 #[quint_run(
-    spec = "spec/batch_reservation_test.qnt",
+    spec = "spec/inventory/batch_reservation_test.qnt",
     main = "batchReservationTest",
     step = "batchStep",
     max_samples = 100
@@ -292,7 +292,11 @@ impl UsersApi for HttpUsers {
     }
 }
 
-#[quint_run(spec = "spec/users_test.qnt", main = "usersTest", max_samples = 100)]
+#[quint_run(
+    spec = "spec/users/users_test.qnt",
+    main = "usersTest",
+    max_samples = 100
+)]
 fn http_users_simulation() -> impl Driver {
     UsersDriver::new(|db| HttpUsers {
         http: HttpApi(stock_reservation_api::app(db.pool.clone())),

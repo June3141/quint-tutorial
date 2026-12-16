@@ -35,7 +35,7 @@ impl Backend for Fake {
 }
 
 #[quint_run(
-    spec = "../../spec/batch_reservation_test.qnt",
+    spec = "../../spec/inventory/batch_reservation_test.qnt",
     main = "batchReservationTest",
     step = "batchStep",
     max_samples = 400

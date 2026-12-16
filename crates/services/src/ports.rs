@@ -92,7 +92,7 @@ pub trait InventoryTx: Send {
 
     /// 取り置きの持ち主を、その利用者の削除と直列になるようロックし、削除されていないかを返す。
     /// 削除されていれば書いた取り置きをコミットしないこと。ロックを取らずに確かめると、確かめてから
-    /// コミットするまでに削除が割り込み、削除が取り消した後の取り置きが残る (spec/user_deletion.qnt)
+    /// コミットするまでに削除が割り込み、削除が取り消した後の取り置きが残る (spec/concurrency/user_deletion.qnt)
     fn lock_owner(
         &mut self,
         owner: &UserId,
@@ -171,7 +171,7 @@ pub trait UserRepository: Clone + Send + Sync + 'static {
 
     /// 削除済みにする。以後そのトークンでは認証できず、ID は再登録できない。
     /// 最後の管理者は消さない。確かめてから書くまで管理者の削除どうしを直列にし、
-    /// 互いを同時に消して管理者がいなくなることを防ぐ (spec/admin_removal.qnt)
+    /// 互いを同時に消して管理者がいなくなることを防ぐ (spec/concurrency/admin_removal.qnt)
     fn delete(&self, id: &UserId)
     -> impl Future<Output = Result<Deletion, RepositoryError>> + Send;
 }

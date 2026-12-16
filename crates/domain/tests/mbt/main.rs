@@ -90,7 +90,7 @@ impl Driver for InventoryDriver {
 
 // 期限のちょうどの境界は、取り置き直後に TTL 進めて操作する手順でしか現れない。既定の 100 本では届かない回がある
 #[quint_run(
-    spec = "../../spec/inventory_test.qnt",
+    spec = "../../spec/inventory/inventory_test.qnt",
     main = "inventoryTest",
     max_samples = 400
 )]

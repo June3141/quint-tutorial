@@ -21,7 +21,7 @@ impl PgInventoryReader {
 
     /// READ COMMITTED では文ごとに見える時点が変わり、在庫と取り置きの間に入った確定の分だけ販売可能数がずれる。
     /// REPEATABLE READ ならトランザクションの中の文はすべて最初の文の時点を見る
-    /// 期限の判定に使う時刻を、スナップショットを決める最初の文で読む (spec/reader_clock.qnt)。
+    /// 期限の判定に使う時刻を、スナップショットを決める最初の文で読む (spec/concurrency/reader_clock.qnt)。
     /// 後の文で読むと、スナップショットに見えない確定の後の時刻で判定し、確定した取り置きを期限切れと答えうる
     async fn begin(&self) -> Result<(Transaction<'static, Postgres>, i64), RepositoryError> {
         let mut tx = self

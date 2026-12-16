@@ -6,7 +6,7 @@ use sqlx::PgPool;
 
 use crate::client::{PRODUCT, app, reserve, restock, send, wait_until_blocked_on_lock, warm_up};
 
-// spec/concurrent_operations.qnt の lastItemOversoldTest で示した「最後の 1 個の争奪」を、実装に同時リクエストで確かめる。
+// spec/concurrency/concurrent_operations.qnt の lastItemOversoldTest で示した「最後の 1 個の争奪」を、実装に同時リクエストで確かめる。
 // 取り置きの読み書きの間に割り込まれると、複数のリクエストが成功して売り越す
 #[sqlx::test]
 async fn concurrent_reserves_for_last_item_succeed_only_once(pool: PgPool) {
@@ -48,7 +48,7 @@ async fn concurrent_reserves_for_last_item_succeed_only_once(pool: PgPool) {
     assert_eq!(body, json!({"stock": 1, "available": 0}));
 }
 
-// spec/concurrent_operations.qnt の反例と同じく、確定と入荷を同時に走らせる。
+// spec/concurrency/concurrent_operations.qnt の反例と同じく、確定と入荷を同時に走らせる。
 // 読んでから在庫数を書き戻すまでに割り込まれると、どちらかの更新が上書きで消える
 #[sqlx::test]
 async fn concurrent_confirms_and_restocks_keep_every_update(pool: PgPool) {
@@ -92,7 +92,7 @@ async fn concurrent_confirms_and_restocks_keep_every_update(pool: PgPool) {
     assert_eq!(body, json!({"stock": PAIRS, "available": PAIRS}));
 }
 
-// spec/concurrent_operations.qnt の二重出荷と同じく、同じ取り置きへの確定を同時に送る。
+// spec/concurrency/concurrent_operations.qnt の二重出荷と同じく、同じ取り置きへの確定を同時に送る。
 // 読んでから書くまでに割り込まれると、どちらも取り置き中と見て、両方が在庫を減らす
 #[sqlx::test]
 async fn concurrent_confirms_of_same_reservation_ship_once(pool: PgPool) {
@@ -239,7 +239,7 @@ async fn lock_is_per_product(pool: PgPool) {
     assert_eq!(status, StatusCode::CREATED, "{body}");
 }
 
-// spec/concurrent_operations.qnt の sameIdForOtherProductTest と同じく、別の商品への取り置きを同時に送る。
+// spec/concurrency/concurrent_operations.qnt の sameIdForOtherProductTest と同じく、別の商品への取り置きを同時に送る。
 // 商品ごとのロックだけで、次の ID を読んで +1 する採番を続けると、同じ ID を受け取って主キーの重複で失敗する
 #[sqlx::test]
 async fn concurrent_reserves_on_different_products_get_distinct_ids(pool: PgPool) {

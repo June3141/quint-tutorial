@@ -61,7 +61,7 @@ module usersTest {
     observation rejectedAsNotFound = outcome == NotFound
     observation rejectedAsCannotDeleteSelf = outcome == CannotDeleteSelf
     // LastAdmin は 1 つずつ進む操作では届かない。削除できるのは自分以外の管理者を消す管理者なので、
-    // 消される管理者のほかに必ず 1 人残る。互いを同時に消す場合は spec/admin_removal.qnt が見る
+    // 消される管理者のほかに必ず 1 人残る。互いを同時に消す場合は spec/concurrency/admin_removal.qnt が見る
 
     action step = any {
         doCreateAdmin,

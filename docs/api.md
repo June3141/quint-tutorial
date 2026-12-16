@@ -21,7 +21,7 @@ API の振る舞いを、開発者向けにまとめたものです。
 トークンは発行から 90 日で切れます。
 サーバーはトークンを平文では保存せず、SHA-256 だけを持ちます。
 
-仕様: [`spec/users.qnt`](../spec/users.qnt)
+仕様: [`spec/users/users.qnt`](../spec/users/users.qnt)
 テスト: [`tests/api/auth.rs`](../tests/api/auth.rs)
 
 ### 拒否の本文
@@ -39,7 +39,7 @@ API の振る舞いを、開発者向けにまとめたものです。
 
 ## 利用者
 
-仕様: [`spec/users.qnt`](../spec/users.qnt)
+仕様: [`spec/users/users.qnt`](../spec/users/users.qnt)
 テスト: [`tests/api/users.rs`](../tests/api/users.rs)、[`tests/api/bootstrap.rs`](../tests/api/bootstrap.rs)
 
 ### 最初の管理者
@@ -79,11 +79,11 @@ DB に直接つなぎ、トークンを表示します。
 - 最後の管理者: `409 LastAdmin`
 - 利用者がいない: `404 UserNotFound`
 
-仕様: [`spec/admin_removal.qnt`](../spec/admin_removal.qnt)、[`spec/user_deletion.qnt`](../spec/user_deletion.qnt)
+仕様: [`spec/concurrency/admin_removal.qnt`](../spec/concurrency/admin_removal.qnt)、[`spec/concurrency/user_deletion.qnt`](../spec/concurrency/user_deletion.qnt)
 
 ## 在庫
 
-仕様: [`spec/inventory.qnt`](../spec/inventory.qnt)
+仕様: [`spec/inventory/inventory.qnt`](../spec/inventory/inventory.qnt)
 テスト: [`tests/api/products.rs`](../tests/api/products.rs)
 
 ### `POST /products/{product}/restock`
@@ -104,7 +104,7 @@ DB に直接つなぎ、トークンを表示します。
 
 ## 取り置き
 
-仕様: [`spec/inventory.qnt`](../spec/inventory.qnt)、[`spec/batch_reservation.qnt`](../spec/batch_reservation.qnt)
+仕様: [`spec/inventory/inventory.qnt`](../spec/inventory/inventory.qnt)、[`spec/inventory/batch_reservation.qnt`](../spec/inventory/batch_reservation.qnt)
 テスト: [`tests/api/reservations.rs`](../tests/api/reservations.rs)、[`tests/api/batch.rs`](../tests/api/batch.rs)、[`tests/api/expiry.rs`](../tests/api/expiry.rs)、[`tests/api/listing.rs`](../tests/api/listing.rs)
 
 取り置きは、作った本人だけが照会・確定・取り消しできます。
