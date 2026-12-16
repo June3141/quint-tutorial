@@ -15,6 +15,7 @@ vars:
   LOCK_ORDER_SPEC: spec/lock_order_test.qnt
   EXPIRY_CLOCK_SPEC: spec/expiry_clock_test.qnt
   ADMIN_REMOVAL_SPEC: spec/admin_removal_test.qnt
+  USER_DELETION_SPEC: spec/user_deletion_test.qnt
   READER_CLOCK_SPEC: spec/reader_clock_test.qnt
   BATCH_SPEC: spec/batch_reservation_test.qnt
   USERS_SPEC: spec/users_test.qnt
@@ -59,6 +60,8 @@ tasks:
       - quint test {{.EXPIRY_CLOCK_SPEC}} --main=expiryClockAtStart
       - for: [adminRemovalTest, adminRemovalUnguarded, adminRemovalUnlockedCount]
         cmd: quint test {{.ADMIN_REMOVAL_SPEC}} --main={{.ITEM}}
+      - for: [userDeletionTest, userDeletionUnchecked, userDeletionUnlockedCheck]
+        cmd: quint test {{.USER_DELETION_SPEC}} --main={{.ITEM}}
       - quint test {{.READER_CLOCK_SPEC}} --main=readerClockTest
       - quint test {{.READER_CLOCK_SPEC}} --main=readerClockAfterSnapshot
       # import した在庫のテストを走らせ直さないよう、まとめての取り置きのテストだけを選ぶ
@@ -105,6 +108,11 @@ tasks:
       - quint run {{.ADMIN_REMOVAL_SPEC}} --main=adminRemovalTest --max-steps=20 --observation=bothDeleting
       - for: [adminRemovalUnguarded, adminRemovalUnlockedCount]
         cmd: quint run {{.ADMIN_REMOVAL_SPEC}} --main={{.ITEM}} --max-steps=20 --observation=noAdminLeft
+      - quint run {{.USER_DELETION_SPEC}} --main=userDeletionTest --max-steps=20
+      - for: [deletedWhileReserving, deletedWhileConfirming, confirmedThenDeleted]
+        cmd: quint run {{.USER_DELETION_SPEC}} --main=userDeletionTest --max-steps=20 --observation={{.ITEM}}
+      - for: [userDeletionUnchecked, userDeletionUnlockedCheck]
+        cmd: quint run {{.USER_DELETION_SPEC}} --main={{.ITEM}} --max-steps=20 --observation=leftReserved
       - quint run {{.READER_CLOCK_SPEC}} --main=readerClockTest --max-steps=20
       - quint run {{.READER_CLOCK_SPEC}} --main=readerClockTest --max-steps=20 --observation=answeredExpired
       - quint run {{.READER_CLOCK_SPEC}} --main=readerClockAfterSnapshot --max-steps=20 --observation=phantom
@@ -191,7 +199,7 @@ tasks:
         vars: { ARGS: '{{.READER_CLOCK_SPEC}} --main=readerClockAfterSnapshot {{.APALACHE}} --max-steps=10' }
 
   verify:admin:
-    desc: Apalache で管理者の削除のモデルを確かめる
+    desc: Apalache で管理者と利用者の削除のモデルを確かめる
     vars:
       APALACHE: --apalache-config=spec/apalache.json
     cmds:
@@ -201,6 +209,9 @@ tasks:
         vars: { ARGS: '{{.ADMIN_REMOVAL_SPEC}} --main=adminRemovalUnguarded {{.APALACHE}} --max-steps=10' }
       - task: verify:observe
         vars: { ARGS: '{{.ADMIN_REMOVAL_SPEC}} --main=adminRemovalUnlockedCount {{.APALACHE}} --max-steps=10' }
+      - for: [userDeletionTest, userDeletionUnchecked, userDeletionUnlockedCheck]
+        task: verify:observe
+        vars: { ARGS: '{{.USER_DELETION_SPEC}} --main={{.ITEM}} {{.APALACHE}} --max-steps=10' }
 
   verify:users:
     desc: Apalache で利用者の invariant を帰納法で確かめる
