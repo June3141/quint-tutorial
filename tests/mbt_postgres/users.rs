@@ -1,5 +1,6 @@
-//! 利用者のサービスを PostgreSQL の保存先で spec/users_test.qnt と照合する。
-//! トークンの発行・ハッシュでの照合・期限・削除の SQL を照合する
+//! 利用者の操作を PostgreSQL の保存先で spec/users_test.qnt と照合する。
+//! トークンの発行・ハッシュでの照合・期限・削除の SQL を照合する。
+//! 操作の呼び方 (サービスを直接か、HTTP 越しか) は `UsersApi` で差し替える
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 
@@ -15,7 +16,7 @@ use super::Postgres;
 
 #[derive(Deserialize, Debug, PartialEq, Eq, Clone, Copy)]
 #[serde(tag = "tag")]
-enum SpecRole {
+pub enum SpecRole {
     Admin,
     Member,
 }
@@ -31,7 +32,7 @@ impl From<SpecRole> for Role {
 
 #[derive(Deserialize, Debug, PartialEq, Eq, Clone, Default)]
 #[serde(tag = "tag")]
-enum Outcome {
+pub enum Outcome {
     #[default]
     Ok,
     Unauthorized,
@@ -54,7 +55,7 @@ struct SpecUser {
 // spec の変数はすべてここで受ける。知らない変数を黙って捨てると、spec に足した変数が比べられないまま MBT が通る
 #[derive(Deserialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Users {
+pub struct Users {
     users: BTreeMap<String, SpecUser>,
     next_token: u64,
     now: u64,
@@ -62,10 +63,104 @@ struct Users {
     authenticated: String,
 }
 
-struct UsersDriver {
+/// spec の Outcome か、照合を止める失敗かを分ける。外側の Err は照合を止め、内側の Err は spec の拒否として比べる
+pub type Answer<T> = Result<std::result::Result<T, Outcome>>;
+
+/// spec の利用者の操作の呼び方。token は操作する人のトークンで、発行したトークンを返す
+pub trait UsersApi {
+    fn create_admin(&self, id: &str) -> impl Future<Output = Answer<String>>;
+    fn register(
+        &self,
+        token: &str,
+        id: &str,
+        role: SpecRole,
+    ) -> impl Future<Output = Answer<String>>;
+    fn reissue(&self, token: &str, id: &str) -> impl Future<Output = Answer<String>>;
+    fn delete(&self, token: &str, id: &str) -> impl Future<Output = Answer<()>>;
+    /// トークンの持ち主の ID
+    fn authenticate(&self, token: &str) -> impl Future<Output = Answer<String>>;
+}
+
+/// サービスを直接呼ぶ
+pub struct ServiceUsers(UserService<PgUserRepository>);
+
+impl ServiceUsers {
+    pub fn new(db: &Postgres) -> Self {
+        Self(UserService::new(PgUserRepository::new(db.pool.clone())))
+    }
+
+    /// 操作する人をトークンから引き、引けなければ Unauthorized にする。API の認証と同じ順
+    async fn as_actor<T>(
+        &self,
+        token: &str,
+        operation: impl AsyncFnOnce(
+            &UserService<PgUserRepository>,
+            User,
+        ) -> std::result::Result<T, ServiceError>,
+    ) -> Answer<T> {
+        let Some(actor) = self.0.authenticate(token).await? else {
+            return Ok(Err(Outcome::Unauthorized));
+        };
+        answer(operation(&self.0, actor).await)
+    }
+}
+
+/// spec の Outcome にない失敗 (保存先の失敗や ID の誤り) は、照合できない状態なので止める
+fn answer<T>(result: std::result::Result<T, ServiceError>) -> Answer<T> {
+    let outcome = match result {
+        Ok(value) => return Ok(Ok(value)),
+        Err(ServiceError::Forbidden) => Outcome::Forbidden,
+        Err(ServiceError::User(UserError::AlreadyExists)) => Outcome::AlreadyExists,
+        Err(ServiceError::User(UserError::NotFound)) => Outcome::NotFound,
+        Err(ServiceError::User(UserError::CannotDeleteSelf)) => Outcome::CannotDeleteSelf,
+        Err(ServiceError::User(UserError::LastAdmin)) => Outcome::LastAdmin,
+        Err(other) => anyhow::bail!("not an outcome of the spec: {other:?}"),
+    };
+    Ok(Err(outcome))
+}
+
+impl UsersApi for ServiceUsers {
+    async fn create_admin(&self, id: &str) -> Answer<String> {
+        Ok(answer(self.0.create_admin(id.to_owned()).await)?.map(|issued| issued.token))
+    }
+
+    async fn register(&self, token: &str, id: &str, role: SpecRole) -> Answer<String> {
+        let issued = self
+            .as_actor(token, async |service, actor| {
+                service.register(&actor, id.to_owned(), role.into()).await
+            })
+            .await?;
+        Ok(issued.map(|issued| issued.token))
+    }
+
+    async fn reissue(&self, token: &str, id: &str) -> Answer<String> {
+        let issued = self
+            .as_actor(token, async |service, actor| {
+                service.reissue_token(&actor, id.to_owned()).await
+            })
+            .await?;
+        Ok(issued.map(|issued| issued.token))
+    }
+
+    async fn delete(&self, token: &str, id: &str) -> Answer<()> {
+        self.as_actor(token, async |service, actor| {
+            service.delete(&actor, id.to_owned()).await
+        })
+        .await
+    }
+
+    async fn authenticate(&self, token: &str) -> Answer<String> {
+        Ok(match self.0.authenticate(token).await? {
+            Some(user) => Ok(user.id.as_str().to_owned()),
+            None => Err(Outcome::Unauthorized),
+        })
+    }
+}
+
+pub struct UsersDriver<A> {
     runtime: Runtime,
     db: Postgres,
-    service: UserService<PgUserRepository>,
+    api: A,
     // spec のトークンの番号 0, 1, 2, ... に当たる、発行されたトークンの文字列
     tokens: Vec<String>,
     outcome: Outcome,
@@ -77,15 +172,15 @@ struct UsersDriver {
 // spec が「まだ発行していないトークン」として選ぶ番号に当てる。どの利用者のトークンとも一致しない
 const UNISSUED: &str = "never-issued";
 
-impl UsersDriver {
-    fn new() -> Self {
+impl<A: UsersApi> UsersDriver<A> {
+    pub fn new(api: impl FnOnce(&Postgres) -> A) -> Self {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .expect("runtime");
         let db = runtime.block_on(Postgres::connect());
         Self {
-            service: UserService::new(PgUserRepository::new(db.pool.clone())),
+            api: api(&db),
             runtime,
             db,
             tokens: Vec::new(),
@@ -101,44 +196,13 @@ impl UsersDriver {
             .map_or(UNISSUED, String::as_str)
     }
 
-    fn actor(&self, token: u64) -> Result<Option<User>> {
-        Ok(self
-            .runtime
-            .block_on(self.service.authenticate(self.token(token)))?)
-    }
-
-    /// spec の Outcome にない失敗 (保存先の失敗や ID の誤り) は、照合できない状態なので止める
-    fn record<T>(&mut self, result: std::result::Result<T, ServiceError>) -> Result<Option<T>> {
-        let (outcome, value) = match result {
+    fn record<T>(&mut self, answer: Answer<T>) -> Result<Option<T>> {
+        let (outcome, value) = match answer? {
             Ok(value) => (Outcome::Ok, Some(value)),
-            Err(ServiceError::Forbidden) => (Outcome::Forbidden, None),
-            Err(ServiceError::User(UserError::AlreadyExists)) => (Outcome::AlreadyExists, None),
-            Err(ServiceError::User(UserError::NotFound)) => (Outcome::NotFound, None),
-            Err(ServiceError::User(UserError::CannotDeleteSelf)) => {
-                (Outcome::CannotDeleteSelf, None)
-            }
-            Err(ServiceError::User(UserError::LastAdmin)) => (Outcome::LastAdmin, None),
-            Err(other) => anyhow::bail!("not an outcome of the spec: {other:?}"),
+            Err(outcome) => (outcome, None),
         };
         self.outcome = outcome;
         Ok(value)
-    }
-
-    /// 操作する人をトークンから引き、引けなければ Unauthorized にする。API の認証と同じ順
-    fn as_actor<T>(
-        &mut self,
-        token: u64,
-        operation: impl AsyncFnOnce(
-            &UserService<PgUserRepository>,
-            User,
-        ) -> std::result::Result<T, ServiceError>,
-    ) -> Result<Option<T>> {
-        let Some(actor) = self.actor(token)? else {
-            self.outcome = Outcome::Unauthorized;
-            return Ok(None);
-        };
-        let result = self.runtime.block_on(operation(&self.service, actor));
-        self.record(result)
     }
 
     fn apply(&mut self, step: &Step) -> Result {
@@ -152,30 +216,27 @@ impl UsersDriver {
                 self.outcome = Outcome::Ok;
             },
             doCreateAdmin(id: String) => {
-                let result = self.runtime.block_on(self.service.create_admin(id));
-                if let Some(issued) = self.record(result)? {
-                    self.tokens.push(issued.token);
-                }
+                let answer = self.runtime.block_on(self.api.create_admin(&id));
+                let issued = self.record(answer)?;
+                self.tokens.extend(issued);
             },
             doRegister(token: u64, id: String, role: SpecRole) => {
-                let issued = self.as_actor(token, async |service, actor| service.register(&actor, id, role.into()).await)?;
-                self.tokens.extend(issued.map(|issued| issued.token));
+                let answer = self.runtime.block_on(self.api.register(self.token(token), &id, role));
+                let issued = self.record(answer)?;
+                self.tokens.extend(issued);
             },
             doReissue(token: u64, id: String) => {
-                let issued = self.as_actor(token, async |service, actor| service.reissue_token(&actor, id).await)?;
-                self.tokens.extend(issued.map(|issued| issued.token));
+                let answer = self.runtime.block_on(self.api.reissue(self.token(token), &id));
+                let issued = self.record(answer)?;
+                self.tokens.extend(issued);
             },
             doDelete(token: u64, id: String) => {
-                self.as_actor(token, async |service, actor| service.delete(&actor, id).await)?;
+                let answer = self.runtime.block_on(self.api.delete(self.token(token), &id));
+                self.record(answer)?;
             },
             doAuthenticate(token: u64) => {
-                match self.actor(token)? {
-                    Some(user) => {
-                        self.outcome = Outcome::Ok;
-                        self.authenticated = user.id.as_str().to_owned();
-                    }
-                    None => self.outcome = Outcome::Unauthorized,
-                }
+                let answer = self.runtime.block_on(self.api.authenticate(self.token(token)));
+                self.authenticated = self.record(answer)?.unwrap_or_default();
             },
             doTick(seconds: u64) => {
                 self.authenticated = last_authenticated;
@@ -222,8 +283,8 @@ impl UsersDriver {
     }
 }
 
-impl State<UsersDriver> for Users {
-    fn from_driver(driver: &UsersDriver) -> Result<Self> {
+impl<A: UsersApi> State<UsersDriver<A>> for Users {
+    fn from_driver(driver: &UsersDriver<A>) -> Result<Self> {
         Ok(Self {
             users: driver
                 .users
@@ -248,7 +309,7 @@ impl State<UsersDriver> for Users {
     }
 }
 
-impl Driver for UsersDriver {
+impl<A: UsersApi> Driver for UsersDriver<A> {
     type State = Users;
 
     fn step(&mut self, step: &Step) -> Result {
@@ -259,5 +320,5 @@ impl Driver for UsersDriver {
 
 #[quint_run(spec = "spec/users_test.qnt", main = "usersTest", max_samples = 100)]
 fn users_simulation() -> impl Driver {
-    UsersDriver::new()
+    UsersDriver::new(ServiceUsers::new)
 }

@@ -12,7 +12,7 @@ use stock_reservation_api::domain::inventory::{Reservation, Status};
 use stock_reservation_api::domain::user::UserId;
 use stock_reservation_api::infrastructure::postgres::{PgInventoryReader, PgInventoryUnitOfWork};
 
-use driver::{Backend, ServiceDriver};
+use driver::{Backend, ServiceApi, ServiceDriver};
 
 #[path = "../../crates/services/tests/services/mbt_driver.rs"]
 mod driver;
@@ -107,18 +107,6 @@ impl Drop for Postgres {
 }
 
 impl Backend for Postgres {
-    type UnitOfWork = PgInventoryUnitOfWork;
-
-    type Reader = PgInventoryReader;
-
-    fn unit_of_work(&self) -> PgInventoryUnitOfWork {
-        PgInventoryUnitOfWork::new(self.pool.clone())
-    }
-
-    fn reader(&self) -> PgInventoryReader {
-        PgInventoryReader::new(self.pool.clone())
-    }
-
     // 取り置きの持ち主は利用者の行を参照するので、spec の USERS を入れておく
     async fn reset(&mut self) -> anyhow::Result<()> {
         self.now.store(0, Ordering::SeqCst);
@@ -189,5 +177,10 @@ impl Backend for Postgres {
     max_samples = 100
 )]
 fn simulation() -> impl Driver {
-    ServiceDriver::new(Postgres::connect())
+    ServiceDriver::new(Postgres::connect(), |db| {
+        ServiceApi::new(
+            PgInventoryUnitOfWork::new(db.pool.clone()),
+            PgInventoryReader::new(db.pool.clone()),
+        )
+    })
 }
