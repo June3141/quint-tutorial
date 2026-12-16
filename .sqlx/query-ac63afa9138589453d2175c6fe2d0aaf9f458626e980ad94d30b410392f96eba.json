@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- 削除する利用者の取り置きと直列にする。キーは lock_owner.sql と同じにすること\nSELECT true AS \"locked!\"\nFROM (SELECT pg_advisory_xact_lock(hashtext('user:' || $1))) AS lock\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "locked!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "ac63afa9138589453d2175c6fe2d0aaf9f458626e980ad94d30b410392f96eba"
+}

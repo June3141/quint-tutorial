@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- 削除した利用者は認証できず、自分では取り消せないので、期限まで在庫を押さえ続けないよう取り消す。\n-- 確定済みは在庫から引いてあるので取り消さない。期限切れは販売可能数に戻っていて、取り消しの規則でも取り消せない\nUPDATE reservations\nSET status = 'cancelled'\nWHERE owner = $1\n  AND status = 'reserved'\n  AND expires_at > current_epoch()\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d32e48648402f687daec9deed64e6790a5e22c738d4a0fa343d61c703bad8764"
+}

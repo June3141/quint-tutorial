@@ -157,6 +157,11 @@ impl InventoryTx for FakeTx {
         Ok(())
     }
 
+    // 利用者を持たないので、持ち主はいつも削除されていない
+    async fn lock_owner(&mut self, _owner: &UserId) -> Result<bool, RepositoryError> {
+        Ok(true)
+    }
+
     async fn commit(self) -> Result<(), RepositoryError> {
         *self.committed.lock().unwrap() = self.working;
         Ok(())

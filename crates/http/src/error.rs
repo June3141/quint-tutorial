@@ -70,6 +70,7 @@ impl IntoResponse for ApiError {
                 "InvalidPageSize",
                 error.to_string(),
             ),
+            ServiceError::Unauthorized => Self::Unauthorized.into_response(),
             ServiceError::Forbidden => (
                 StatusCode::FORBIDDEN,
                 Json(json!({ "error": error.to_string() })),

@@ -53,6 +53,7 @@ impl<U: InventoryUnitOfWork> InventoryCommands<U> {
         check_product(&request.product)?;
         let mut tx = self.unit_of_work.begin().await?;
         let id = reserve_in(&mut tx, actor, request).await?;
+        ensure_owner(&mut tx, actor).await?;
         tx.commit().await?;
         Ok(id)
     }
@@ -95,6 +96,7 @@ impl<U: InventoryUnitOfWork> InventoryCommands<U> {
         for request in requests {
             ids.push(reserve_in(&mut tx, actor, request).await?);
         }
+        ensure_owner(&mut tx, actor).await?;
         tx.commit().await?;
         Ok(ids)
     }
@@ -135,6 +137,15 @@ async fn reserve_in(
         .reserve(&actor.id, &request.product, request.quantity, locked.now)?;
     tx.insert_reservation(&locked.inventory, id).await?;
     Ok(id)
+}
+
+/// 商品のロックの後に取る。削除は商品をロックしないので、この順なら削除と互いを待たない
+async fn ensure_owner(tx: &mut impl InventoryTx, actor: &User) -> Result<(), ServiceError> {
+    if tx.lock_owner(&actor.id).await? {
+        Ok(())
+    } else {
+        Err(ServiceError::Unauthorized)
+    }
 }
 
 /// 一度も入荷していない商品の取り置きを、在庫のない状態としてドメインに拒否させる。

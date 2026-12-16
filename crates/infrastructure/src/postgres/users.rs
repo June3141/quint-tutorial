@@ -76,15 +76,22 @@ impl UserRepository for PgUserRepository {
         if admins == [id.as_str()] {
             return Ok(Deletion::LastAdmin);
         }
+        sqlx::query_file_scalar!("sql/lock_user_for_delete.sql", id.as_str())
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(unavailable)?;
         let result = sqlx::query_file!("sql/delete_user.sql", id.as_str())
             .execute(&mut *tx)
             .await
             .map_err(unavailable)?;
+        if result.rows_affected() == 0 {
+            return Ok(Deletion::NotFound);
+        }
+        sqlx::query_file!("sql/cancel_reservations_of_user.sql", id.as_str())
+            .execute(&mut *tx)
+            .await
+            .map_err(unavailable)?;
         tx.commit().await.map_err(unavailable)?;
-        Ok(if result.rows_affected() == 1 {
-            Deletion::Deleted
-        } else {
-            Deletion::NotFound
-        })
+        Ok(Deletion::Deleted)
     }
 }
