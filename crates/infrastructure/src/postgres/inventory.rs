@@ -42,6 +42,17 @@ impl InventoryTx for PgInventoryTx {
         self.tx.commit().await.map_err(unavailable)
     }
 
+    async fn lock_owner(&mut self, owner: &UserId) -> Result<bool, RepositoryError> {
+        sqlx::query_file_scalar!("sql/lock_owner.sql", owner.as_str())
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(unavailable)?;
+        sqlx::query_file_scalar!("sql/owner_is_active.sql", owner.as_str())
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(unavailable)
+    }
+
     /// 商品の行をロックしてから、在庫と取り置きを読む。同じ商品への操作はここで直列化され、別の商品とは並行に走る。
     /// 取り置きはロックの後に読むこと。READ COMMITTED では、ロックを待った後の文から前の持ち主のコミットが見える。
     ///

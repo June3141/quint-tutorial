@@ -90,6 +90,14 @@ pub trait InventoryTx: Send {
         id: u64,
     ) -> impl Future<Output = Result<(), RepositoryError>> + Send;
 
+    /// 取り置きの持ち主を、その利用者の削除と直列になるようロックし、削除されていないかを返す。
+    /// 削除されていれば書いた取り置きをコミットしないこと。ロックを取らずに確かめると、確かめてから
+    /// コミットするまでに削除が割り込み、削除が取り消した後の取り置きが残る (spec/user_deletion.qnt)
+    fn lock_owner(
+        &mut self,
+        owner: &UserId,
+    ) -> impl Future<Output = Result<bool, RepositoryError>> + Send;
+
     fn commit(self) -> impl Future<Output = Result<(), RepositoryError>> + Send;
 }
 
