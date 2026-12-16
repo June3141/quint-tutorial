@@ -142,7 +142,8 @@ impl UsersDriver {
     }
 
     fn apply(&mut self, step: &Step) -> Result {
-        self.authenticated = String::new();
+        // spec の authenticated は直前の認証の結果で、時刻を進める手だけはそのまま残す
+        let last_authenticated = std::mem::take(&mut self.authenticated);
         switch!(step {
             init => {
                 self.db.now.store(0, Ordering::SeqCst);
@@ -177,6 +178,7 @@ impl UsersDriver {
                 }
             },
             doTick(seconds: u64) => {
+                self.authenticated = last_authenticated;
                 self.db.now.fetch_add(seconds, Ordering::SeqCst);
             },
         })
