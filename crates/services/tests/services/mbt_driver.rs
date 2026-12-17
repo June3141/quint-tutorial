@@ -1,4 +1,4 @@
-//! 在庫の操作を spec/batch_reservation_test.qnt と照合するドライバー。
+//! 在庫の操作を spec/inventory/batch_reservation_test.qnt と照合するドライバー。
 //! 保存先は `Backend`、操作の呼び方 (サービスを直接か、HTTP 越しか) は `Api` で差し替える。
 //! サービスのテスト (メモリ上の保存先) と、ルートの PostgreSQL の MBT が `#[path]` で共有する。
 //! 共有する側は、spec の状態の型を `spec` モジュールとして先に置く
@@ -281,7 +281,7 @@ impl<B: Backend, A: Api> ServiceDriver<B, A> {
     }
 }
 
-// spec/inventory_test.qnt の USERS。照会は持ち主ごとなので、全員の一覧を確かめる
+// spec/inventory/inventory_test.qnt の USERS。照会は持ち主ごとなので、全員の一覧を確かめる
 const USERS: [&str; 2] = ["alice", "bob"];
 
 // spec の入荷は管理者の操作で、誰が行うかを持たない。取り置きの利用者は spec の USERS の一般利用者

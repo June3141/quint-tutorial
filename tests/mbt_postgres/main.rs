@@ -1,4 +1,4 @@
-//! サービスを PostgreSQL の保存先で spec と照合する。在庫は spec/batch_reservation_test.qnt、利用者は users.rs が見る。
+//! サービスを PostgreSQL の保存先で spec と照合する。在庫は spec/inventory/batch_reservation_test.qnt、利用者は users.rs が見る。
 //! メモリ上の保存先の MBT が見ない、SQL の条件、型の変換、トランザクションの取り消しを照合する。
 //! 同時に走る操作は照合しない (spec の操作は 1 つずつ進む)。並行性は spec の並行性のモデルと API テストが見る
 use std::collections::BTreeMap;
@@ -173,7 +173,7 @@ impl Backend for Postgres {
 
 // 1 手ごとに DB を読むので、メモリ上の保存先の MBT より本数を減らす
 #[quint_run(
-    spec = "spec/batch_reservation_test.qnt",
+    spec = "spec/inventory/batch_reservation_test.qnt",
     main = "batchReservationTest",
     step = "batchStep",
     max_samples = 100

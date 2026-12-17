@@ -79,7 +79,7 @@ impl<U: InventoryUnitOfWork> InventoryCommands<U> {
         }
 
         let mut tx = self.unit_of_work.begin().await?;
-        // spec/lock_order.qnt のとおり、商品の名前の順に先にロックを取る。
+        // spec/concurrency/lock_order.qnt のとおり、商品の名前の順に先にロックを取る。
         // 書かれた順に取ると、逆の順番で書いたリクエストと互いのロックを待ってデッドロックする。
         // 行のない商品はここで拒否する。素通りすると取り置くときにロックを取り直し、
         // その間に初めての入荷が行を作ると名前の順が崩れてデッドロックする

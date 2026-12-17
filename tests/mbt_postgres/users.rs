@@ -1,4 +1,4 @@
-//! 利用者の操作を PostgreSQL の保存先で spec/users_test.qnt と照合する。
+//! 利用者の操作を PostgreSQL の保存先で spec/users/users_test.qnt と照合する。
 //! トークンの発行・ハッシュでの照合・期限・削除の SQL を照合する。
 //! 操作の呼び方 (サービスを直接か、HTTP 越しか) は `UsersApi` で差し替える
 use std::collections::BTreeMap;
@@ -318,7 +318,11 @@ impl<A: UsersApi> Driver for UsersDriver<A> {
     }
 }
 
-#[quint_run(spec = "spec/users_test.qnt", main = "usersTest", max_samples = 100)]
+#[quint_run(
+    spec = "spec/users/users_test.qnt",
+    main = "usersTest",
+    max_samples = 100
+)]
 fn users_simulation() -> impl Driver {
     UsersDriver::new(ServiceUsers::new)
 }

@@ -1,7 +1,7 @@
 // 利用者の invariant が、何手進めても成り立つことを帰納法で確かめる。
 //   1. 初期状態で IndInv が成り立つ
 //   2. IndInv が成り立つ任意の状態から 1 手進めても IndInv が成り立つ
-// 作り方は inventory_inductive.qnt と同じで、任意の状態を作る側と確かめる側を分ける
+// 作り方は spec/inventory/inventory_inductive.qnt と同じで、任意の状態を作る側と確かめる側を分ける
 module usersInductive {
     import users.* from "./users"
     import usersTest.* from "./users_test"

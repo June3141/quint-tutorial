@@ -5,24 +5,24 @@ version: '3'
 
 vars:
   # invariant・探索用の step・テストは *_test.qnt の検査用モジュールにある
-  SPEC: spec/inventory_test.qnt
+  SPEC: spec/inventory/inventory_test.qnt
   MAIN: inventoryTest
-  OPERATIONS_SPEC: spec/concurrent_operations_test.qnt
+  OPERATIONS_SPEC: spec/concurrency/concurrent_operations_test.qnt
   OPERATIONS_MAIN: concurrentOperationsTest
   OPERATIONS_NO_LOCK: concurrentOperationsNoLock
   OPERATIONS_SHARED_COUNTER: concurrentOperationsSharedCounter
   OPERATIONS_GLOBAL_LOCK: concurrentOperationsGlobalLock
-  LOCK_ORDER_SPEC: spec/lock_order_test.qnt
-  EXPIRY_CLOCK_SPEC: spec/expiry_clock_test.qnt
-  ADMIN_REMOVAL_SPEC: spec/admin_removal_test.qnt
-  USER_DELETION_SPEC: spec/user_deletion_test.qnt
-  READER_CLOCK_SPEC: spec/reader_clock_test.qnt
-  BATCH_SPEC: spec/batch_reservation_test.qnt
-  USERS_SPEC: spec/users_test.qnt
-  USERS_INDUCTIVE_SPEC: spec/users_inductive.qnt
-  BATCH_INDUCTIVE_SPEC: spec/batch_reservation_inductive.qnt
-  INDUCTIVE_SPEC: spec/inventory_inductive.qnt
-  OPERATIONS_INDUCTIVE_SPEC: spec/concurrent_operations_inductive.qnt
+  LOCK_ORDER_SPEC: spec/concurrency/lock_order_test.qnt
+  EXPIRY_CLOCK_SPEC: spec/concurrency/expiry_clock_test.qnt
+  ADMIN_REMOVAL_SPEC: spec/concurrency/admin_removal_test.qnt
+  USER_DELETION_SPEC: spec/concurrency/user_deletion_test.qnt
+  READER_CLOCK_SPEC: spec/concurrency/reader_clock_test.qnt
+  BATCH_SPEC: spec/inventory/batch_reservation_test.qnt
+  USERS_SPEC: spec/users/users_test.qnt
+  USERS_INDUCTIVE_SPEC: spec/users/users_inductive.qnt
+  BATCH_INDUCTIVE_SPEC: spec/inventory/batch_reservation_inductive.qnt
+  INDUCTIVE_SPEC: spec/inventory/inventory_inductive.qnt
+  OPERATIONS_INDUCTIVE_SPEC: spec/concurrency/concurrent_operations_inductive.qnt
   OPERATIONS_STEPS: 6
   # 行のない商品を挟んでデッドロックする手順が 7 手。10 手だと lockOrderTest だけで 10 分を超える
   LOCK_ORDER_STEPS: 8
@@ -41,7 +41,7 @@ tasks:
       # 検査用ファイルが本体を import するので、検査用ファイルを渡せば本体まで見る。
       # 一覧に手で並べると、足した spec の型検査を書き忘れても気づけない
       SPECS:
-        sh: ls spec/*_test.qnt spec/*_inductive.qnt
+        sh: ls spec/*/*_test.qnt spec/*/*_inductive.qnt
     cmds:
       - for: { var: SPECS }
         cmd: quint typecheck {{.ITEM}}

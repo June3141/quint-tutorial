@@ -81,7 +81,7 @@ async fn expired_reservation_shows_expired_status(pool: PgPool) {
     assert_eq!(body["status"], "expired", "{body}");
 }
 
-// spec/expiry_clock.qnt の staleStartConfirmsExpiredTest を実装で確かめる。
+// spec/concurrency/expiry_clock.qnt の staleStartConfirmsExpiredTest を実装で確かめる。
 // 確定がロックを待つ間に期限が過ぎたら、ロックの前の時刻ではまだ期限内でも、期限切れとして拒否する
 #[sqlx::test]
 async fn confirm_that_waited_past_expiry_is_expired(pool: PgPool) {

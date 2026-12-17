@@ -248,7 +248,7 @@ async fn delete_cancels_reserved_and_keeps_confirmed(pool: PgPool) {
     assert_eq!(body, json!({ "stock": 3, "available": 3 }));
 }
 
-// spec/user_deletion.qnt の userDeletionUnchecked のとおり、認証を済ませた取り置きが削除の後に書かれると、
+// spec/concurrency/user_deletion.qnt の userDeletionUnchecked のとおり、認証を済ませた取り置きが削除の後に書かれると、
 // 取り消されずに残る。どちらが先に書いても、削除された人の取り置き中の取り置きは残らない
 #[sqlx::test]
 async fn reservation_in_flight_during_delete_does_not_stay_reserved(pool: PgPool) {
@@ -340,7 +340,7 @@ async fn admin_cannot_delete_self(pool: PgPool) {
     assert_eq!(status, StatusCode::OK);
 }
 
-// spec/admin_removal.qnt の adminRemovalUnguarded のとおり、2 人の管理者が互いを同時に消すと、
+// spec/concurrency/admin_removal.qnt の adminRemovalUnguarded のとおり、2 人の管理者が互いを同時に消すと、
 // どちらも自分は消していないので通り、管理者が 0 人になる。0 人になると HTTP からは誰も登録できない
 #[sqlx::test]
 async fn admins_deleting_each_other_keep_one_admin(pool: PgPool) {

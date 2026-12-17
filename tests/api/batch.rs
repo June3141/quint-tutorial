@@ -113,7 +113,7 @@ async fn zero_quantity_in_batch_is_bad_request_before_stock_checks(pool: PgPool)
     assert_eq!(response["code"], "InvalidQuantity");
 }
 
-// spec/lock_order.qnt と同じく、逆の順番で商品を書いたまとめての取り置きを同時に送る。
+// spec/concurrency/lock_order.qnt と同じく、逆の順番で商品を書いたまとめての取り置きを同時に送る。
 // 書かれた順にロックを取ると互いを待って止まり、PostgreSQL がデッドロックとして片方を失敗させる
 #[sqlx::test]
 async fn opposite_order_batches_do_not_deadlock(pool: PgPool) {
@@ -183,7 +183,7 @@ async fn too_large_batch_is_bad_request(pool: PgPool) {
     assert_eq!(status, StatusCode::CREATED, "{body}");
 }
 
-// spec/lock_order.qnt の lockOrderSkipMissing のとおり、先のロックで行のない商品を素通りすると、
+// spec/concurrency/lock_order.qnt の lockOrderSkipMissing のとおり、先のロックで行のない商品を素通りすると、
 // 取り置くときに取り直すロックで名前の順が崩れ、初めての入荷と重なるとデッドロックする。
 // 行のない商品は販売可能数 0 なので、先のロックの時点で拒否し、ほかの商品のロックを待たない
 #[sqlx::test]
